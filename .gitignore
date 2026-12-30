@@ -1,0 +1,10 @@
+bin/
+obj/
+.vs/
+*.user
+*.binlog
+
+# Build output of publish.ps1, and pictures from tools/look.sh
+/Meridian/
+/release/
+/shots/
