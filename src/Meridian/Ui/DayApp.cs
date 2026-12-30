@@ -1,4 +1,5 @@
 using System.Globalization;
+using Meridian.Services;
 
 namespace Meridian.Ui;
 
@@ -10,7 +11,7 @@ public sealed partial class DayApp(Shell shell) : PanelApp(shell, PanelKind.Day)
 
     public override float Width => 340;
 
-    public override float Height => 520;
+    public override float Height => 508 + (Shell.Countdowns.Count * 40) + (Shell.Notices.Count > 0 ? 160 : 0);
 
     protected override bool FitsContent => true;
 
@@ -20,16 +21,18 @@ public sealed partial class DayApp(Shell shell) : PanelApp(shell, PanelKind.Day)
     {
         Theme theme = Colors;
         DateTime now = DateTime.Now;
-        RenderAt(Now + 60.01 - now.Second - (now.Millisecond / 1000.0));
+        RenderAt(Now + (Shell.Countdowns.Count > 0 ? 1.002 : 60.01 - now.Second) - (now.Millisecond / 1000.0));
         using (Column().FillWidth().Pad(20).Gap(16))
         {
             using (Column().FillWidth())
             {
-                Text($"{now:t}").Font(Look.Figures).Display().LineHeight(1.1f);
-                Text($"{now:D}").Muted();
+                Text($"{now:t}").Font(Skin.Figures).Display().LineHeight(1.1f);
+                Text($"{now:D}").Muted().Wrap();
             }
 
             Month(theme, DateOnly.FromDateTime(now));
+            Divider();
+            Timers(theme);
             if (Shell.Notices.Count > 0)
             {
                 Divider();
@@ -81,12 +84,12 @@ public sealed partial class DayApp(Shell shell) : PanelApp(shell, PanelKind.Day)
     {
         bool isToday = day == today, isPicked = day == _picked;
         ColorF ink = isToday ? theme.OnAccent : day.Month == _month.Month ? theme.Text : theme.MutedText;
-        using (Column(id: 100 + day.DayNumber).Height(36).FillWidth().Center().Radius(Look.Control)
+        using (Column(id: 100 + day.DayNumber).Height(36).FillWidth().Center().Radius(Skin.Control)
             .Fill(isToday ? theme.Accent : isPicked ? theme.Selection : ColorF.Transparent)
             .HoverFill(isToday ? theme.Accent : theme.Hover).PressedFill(isToday ? theme.Accent : theme.Pressed)
             .OnClick(PickCommand(day.DayNumber)).Role(Role.Button).Selected(isPicked).RingsFocus())
         {
-            Text($"{day.Day}").Font(Look.Figures).TextColor(ink);
+            Text($"{day.Day}").Font(Skin.Figures).TextColor(ink);
         }
     }
 
@@ -131,6 +134,51 @@ public sealed partial class DayApp(Shell shell) : PanelApp(shell, PanelKind.Day)
         _picked = _picked == day ? null : day;
     }
 
+    private static readonly int[] s_minutes = [5, 10, 25, 60];
+
+    private void Timers(Theme theme)
+    {
+        using (Column(label: "Timers").FillWidth().Gap(8))
+        {
+            Text("Timer");
+            foreach (Countdown timer in Shell.Countdowns)
+            {
+                using (Row(id: timer.Id).FillWidth().Height(32).Gap(8).ItemsCenter())
+                {
+                    Text(timer.Shown).Font(Skin.Figures).Lead().MinWidth(64);
+                    if (timer.Name.Length > 0)
+                    {
+                        Text(timer.Name).Small().Muted().Ellipsis().Grow().MinWidth(0);
+                    }
+                    else
+                    {
+                        Text($"of {Countdown.Say(timer.Length)}").Small().Muted().Grow();
+                    }
+
+                    MarkButton(Marks.Close, "Stop this timer", StopCommand(timer.Id));
+                }
+            }
+
+            using (Row().FillWidth().Gap(8))
+            {
+                foreach (int minutes in s_minutes)
+                {
+                    using (Row(id: minutes, label: $"Start a timer of {minutes} minutes").Share().Height(32).Center().Tile(theme, false)
+                        .OnClick(StartTimerCommand(minutes)).Role(Role.Button).RingsFocus())
+                    {
+                        Text($"{minutes} min").Small();
+                    }
+                }
+            }
+        }
+    }
+
+    [Command]
+    private void StartTimer(int minutes) => Shell.StartTimer(TimeSpan.FromMinutes(minutes), "");
+
+    [Command]
+    private void Stop(long id) => Shell.StopTimer(id);
+
     private void Notices(Theme theme)
     {
         using (Row().FillWidth().ItemsCenter())
@@ -148,7 +196,7 @@ public sealed partial class DayApp(Shell shell) : PanelApp(shell, PanelKind.Day)
                     using (Row().FillWidth().Gap(8).ItemsBaseline())
                     {
                         Text(notice.Title).Small().Grow().Wrap();
-                        Text($"{notice.At:t}").Font(Look.Figures).Caption().Muted();
+                        Text($"{notice.At:t}").Font(Skin.Figures).Caption().Muted();
                     }
 
                     Text(notice.Text).Small().Muted().Wrap();

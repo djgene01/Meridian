@@ -249,10 +249,11 @@ public static unsafe partial class Machine
         }
     }
 
+    /// <summary>Whether this copy opens at sign-in; another copy, such as an earlier version, does not count.</summary>
     public static bool StartsWithWindows()
     {
         using RegistryKey? key = Registry.CurrentUser.OpenSubKey(RunKey);
-        return key?.GetValue("Meridian") is string;
+        return key?.GetValue("Meridian") is string path && path.Trim('"').Equals(Environment.ProcessPath, StringComparison.OrdinalIgnoreCase);
     }
 
     public static void SetStartsWithWindows(bool on)
@@ -270,6 +271,24 @@ public static unsafe partial class Machine
 
     /// <summary>Keeps the screen and the computer awake, for as long as the calling thread lives or until told not to.</summary>
     public static void KeepAwake(bool on) => SetThreadExecutionState(on ? 0x80000003 : 0x80000000);
+
+    /// <summary>One of the alarms that come with Windows, once.</summary>
+    public static void PlayAlarm()
+    {
+        const uint Async = 1, NoDefault = 2, FromFile = 0x20000;
+        string sound = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Media", "Alarm01.wav");
+        if (!PlaySound(sound, 0, Async | NoDefault | FromFile))
+        {
+            MessageBeep(0x40);
+        }
+    }
+
+    [LibraryImport("winmm", EntryPoint = "PlaySoundW", StringMarshalling = StringMarshalling.Utf16)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool PlaySound(string sound, nint module, uint how);
+
+    [LibraryImport("user32")]
+    private static partial int MessageBeep(uint kind);
 
     public static void Lock() => Win.LockWorkStation();
 

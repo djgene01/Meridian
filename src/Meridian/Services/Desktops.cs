@@ -46,6 +46,9 @@ public static class Desktops
         }
     }
 
+    /// <summary>Clears the desktop of windows, or brings them back.</summary>
+    public static void ShowDesktop() => Win.Chord(WinKey, (ushort)'D');
+
     public static void Add() => Win.Chord(WinKey, Ctrl, (ushort)'D');
 
     public static void CloseCurrent() => Win.Chord(WinKey, Ctrl, 0x73);

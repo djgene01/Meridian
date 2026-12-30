@@ -4,17 +4,11 @@ using Meridian.Services;
 
 namespace Meridian.Ui;
 
-/// <summary>How the shell looks. Two neutrals, ink and paper, and one accent, which only ever says "now" or "on":
+/// <summary>How the shell looks in its own theme; the others are in <see cref="Skins"/>. Two neutrals, ink and paper, and one accent, which only ever says "now" or "on":
 /// the time of day, the window in front, the desktop shown, a level that can be set. Bahnschrift, drawn for road signs
 /// and instruments, sets times and figures; Segoe UI Variable sets everything that is read.</summary>
 public static class Look
 {
-    public const string Figures = "Bahnschrift";
-
-    // Two radii: things that are pressed, and the surfaces they stand on.
-    public const float Control = 6;
-    public const float Card = 8;
-
     public static readonly string[] AccentNames = ["Noon", "Dawn", "Tide", "Moss", "Paper", "Windows"];
 
     private static readonly ColorF[] OnDark =
@@ -29,7 +23,7 @@ public static class Look
 
     private static readonly ColorF Ink = ColorF.FromRgb(0x101416);
 
-    private static readonly Theme DarkBase = Theme.Dark with
+    internal static readonly Theme DarkBase = Theme.Dark with
     {
         CaptionSize = 12,
         SmallSize = 13,
@@ -55,12 +49,12 @@ public static class Look
         Warning = ColorF.FromRgb(0xF5B04A),
         Tooltip = ColorF.FromRgb(0x2A3336),
         TooltipText = ColorF.FromRgb(0xE8EDED),
-        Radius = Control,
-        CardRadius = Card,
+        Radius = 6,
+        CardRadius = 8,
         Spring = new SpringSpec(0.22, 0),
     };
 
-    private static readonly Theme LightBase = Theme.Light with
+    internal static readonly Theme LightBase = Theme.Light with
     {
         CaptionSize = 12,
         SmallSize = 13,
@@ -86,12 +80,24 @@ public static class Look
         Warning = ColorF.FromRgb(0x8A5200),
         Tooltip = ColorF.FromRgb(0x20272A),
         TooltipText = ColorF.FromRgb(0xF4F7F7),
-        Radius = Control,
-        CardRadius = Card,
+        Radius = 6,
+        CardRadius = 8,
         Spring = new SpringSpec(0.22, 0),
     };
 
-    public static Theme Make(LookMode mode, int accent, ColorF? windows)
+    /// <summary>The colours of the panels and of the bar, each carrying the theme's shapes.</summary>
+    public static (Theme Panels, Theme Bar) Make(Skin skin, LookMode mode, int accent, ColorF? windows)
+    {
+        if (skin.Panels is { } panels)
+        {
+            return (panels with { AppColors = skin }, (skin.Bar ?? panels) with { AppColors = skin });
+        }
+
+        Theme own = Own(mode, accent, windows);
+        return (own, own);
+    }
+
+    private static Theme Own(LookMode mode, int accent, ColorF? windows)
     {
         Theme dark = Accented(DarkBase, Pick(OnDark, accent, windows));
         Theme light = Accented(LightBase, Pick(OnLight, accent, windows));
@@ -120,6 +126,7 @@ public static class Look
             OnAccent = on,
             FocusRing = text,
             Selection = theme.Text.WithAlpha(0.1f),
+            AppColors = Skins.Meridian,
         };
     }
 }
@@ -190,5 +197,17 @@ public static class Marks
     public static readonly VectorPath Sum = Line("M5 3h14v18H5zM8 7h8M8 12h2M14 12h2M8 16.500h2M14 16.500h2");
     public static readonly VectorPath Web = Line("M12 3a9 9 0 1 1 0 18 9 9 0 0 1 0-18zM3 12h18M12 3c-4.500 5-4.500 13 0 18M12 3c4.500 5 4.500 13 0 18");
     public static readonly VectorPath Command = Line("M4 6l6 6-6 6M12 18h8");
+    public static readonly VectorPath Timer = Line("M12 6a7.500 7.500 0 1 1 0 15 7.500 7.500 0 0 1 0-15zM9.500 2.500h5M12 9.500v4h3.500");
+    public static readonly VectorPath Minimize = Line("M5 18h14");
+    public static readonly VectorPath Maximize = Line("M4 5h16v14H4zM4 8h16");
+    public static readonly VectorPath Crop = Line("M7 2v15h15M2 7h15v15");
+    public static readonly VectorPath Bin = Line("M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15");
+    public static readonly VectorPath Desktop = Line("M3 4h18v12H3zM8 20h8M12 16v4");
+    public static readonly VectorPath Picture = Line("M3 4h18v16H3zM3 17l6-6 5 5 2.500-2.500L21 18M15.500 7.500h2v2h-2z");
+    public static readonly VectorPath Copy = Line("M8 8h12v13H8zM16 8V3H4v13h4");
+    public static readonly VectorPath Cut = Line("M7 3l9 13M17 3L8 16M6.500 15.500a2.750 2.750 0 1 1 0 5.500 2.750 2.750 0 0 1 0-5.500zM17.500 15.500a2.750 2.750 0 1 1 0 5.500 2.750 2.750 0 0 1 0-5.500z");
+    public static readonly VectorPath Paste = Line("M5 5h14v16H5zM9 7V3h6v4z");
+    public static readonly VectorPath Rename = Line("M4 20l1-5L16 4l4 4L9 19zM13 7l4 4");
+    public static readonly VectorPath Sort = Line("M4 6h7M4 12h10M4 18h13M19 4v16M16 17l3 3 3-3");
     public static readonly VectorPath Gauge = Line("M4.200 18a9.500 9.500 0 1 1 15.600 0M12 13l4.500-5");
 }

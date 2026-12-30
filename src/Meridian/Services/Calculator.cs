@@ -24,6 +24,14 @@ public static class Calculator
         return true;
     }
 
+    /// <summary>A comma is a decimal point where it is written so, unless a point is there too.</summary>
+    public static bool TryNumber(string number, out double value)
+    {
+        bool comma = CultureInfo.CurrentCulture.NumberFormat.NumberDecimalSeparator == "," && !number.Contains('.');
+        number = comma ? number.Replace(',', '.') : number.Replace(",", "");
+        return double.TryParse(number, NumberStyles.AllowDecimalPoint | NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out value);
+    }
+
     private ref struct Reader(string text)
     {
         private readonly string _text = text;
@@ -188,11 +196,7 @@ public static class Calculator
                 _at++;
             }
 
-            // A comma is a decimal point where it is written so, unless a point is there too.
-            string number = _text[start.._at];
-            bool comma = CultureInfo.CurrentCulture.NumberFormat.NumberDecimalSeparator == "," && !number.Contains('.');
-            number = comma ? number.Replace(',', '.') : number.Replace(",", "");
-            return double.TryParse(number, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out value);
+            return TryNumber(_text[start.._at], out value);
         }
     }
 }

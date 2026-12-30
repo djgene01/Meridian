@@ -9,22 +9,28 @@ public sealed partial class MenuApp(Shell shell, DockItem item) : PanelApp(shell
 
     public override float Width => 264;
 
-    public override float Height => 60 + (item.Windows.Count * 32) + 160;
+    /// <summary>Under a title strip with the app's name, its only window would say the same again.</summary>
+    private int Listed => Shell.Skin.Caption != null && item.Windows.Count == 1 && item.Windows[0].Title == item.Name ? 0 : Math.Min(item.Windows.Count, 12);
+
+    public override float Height => (Listed > 0 ? 26 : 17) + (Listed * 32) + (item.App != null ? 96 : 0) + (item.Windows.Count > 0 ? 102 : 0);
 
     protected override bool FitsContent => true;
+
+    protected override string CaptionName => item.Name;
 
     protected override void Body()
     {
         Theme theme = Colors;
         using (Column(label: item.Name).FillWidth().Pad(6))
         {
-            for (int i = 0; i < Math.Min(item.Windows.Count, 12); i++)
+            int listed = Listed;
+            for (int i = 0; i < listed; i++)
             {
                 TaskWindow window = item.Windows[i];
                 using (Row(id: 100 + i).FillWidth().ItemsCenter())
                 {
-                    using (Row(label: window.Title).Grow().MinWidth(0).Height(32).PadX(10).ItemsCenter().Radius(Look.Control)
-                        .HoverFill(theme.Hover).PressedFill(theme.Pressed).OnClick(ShowCommand(i)).Role(Role.MenuItem).RingsFocus())
+                    using (Row(label: window.Title).Grow().MinWidth(0).Height(32).PadX(10).ItemsCenter().Key(theme)
+                        .OnClick(ShowCommand(i)).Role(Role.MenuItem).RingsFocus())
                     {
                         Text(window.Title).Small().TextColor(window.IsMinimized ? theme.MutedText : theme.Text).Ellipsis().MinWidth(0);
                     }
@@ -33,7 +39,7 @@ public sealed partial class MenuApp(Shell shell, DockItem item) : PanelApp(shell
                 }
             }
 
-            if (item.Windows.Count > 0)
+            if (listed > 0)
             {
                 Box().FillWidth().Height(1).Margin(new Edges(4, 6, 4, 6)).Fill(theme.Border).Decorative();
             }
@@ -47,20 +53,36 @@ public sealed partial class MenuApp(Shell shell, DockItem item) : PanelApp(shell
 
             if (item.Windows.Count > 0)
             {
-                Act(theme, 4, Marks.LeftHalf, "Fill the left half", HalfCommand(1));
-                Act(theme, 5, Marks.RightHalf, "Fill the right half", HalfCommand(2));
+                Places(theme);
                 Act(theme, 6, Marks.Close, item.Windows.Count > 1 ? "Close all windows" : "Close window", CloseAllCommand);
             }
         }
     }
 
-    private void Act(Theme theme, int id, VectorPath mark, string name, Command act)
+    /// <summary>Where the window can go, each place drawn as it lies on the screen.</summary>
+    private void Places(Theme theme)
     {
-        using (Row(id: id, label: name).FillWidth().Height(32).PadX(10).Gap(10).ItemsCenter().Radius(Look.Control)
-            .HoverFill(theme.Hover).PressedFill(theme.Pressed).OnClick(act).Role(Role.MenuItem).RingsFocus())
+        const float Wide = 26, High = 18;
+        const int Across = 6;
+        using (Column(label: "Move the window to").FillWidth().PadX(4).PadY(4).Gap(2))
         {
-            Icon(mark).Size(16).TextColor(theme.MutedText).Decorative();
-            Text(name).Small();
+            for (int row = 0; row < Zones.All.Length / Across; row++)
+            {
+                using (Row(id: row + 1).FillWidth())
+                {
+                    for (int i = row * Across; i < (row + 1) * Across; i++)
+                    {
+                        Zone zone = Zones.All[i];
+                        using (Column(id: i + 1, label: zone.Name).Share().Height(30).Center().Key(theme)
+                            .OnClick(PlaceCommand(i)).Role(Role.MenuItem).Tooltip(zone.Name).RingsFocus())
+                        using (Column().Size(Wide, High).Border(1, theme.MutedText).Decorative())
+                        {
+                            Box().Absolute(MathF.Round(zone.Left * Wide), MathF.Round(zone.Top * High))
+                                .Size(MathF.Round((zone.Right - zone.Left) * Wide), MathF.Round((zone.Bottom - zone.Top) * High)).Fill(theme.MutedText);
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -92,7 +114,7 @@ public sealed partial class MenuApp(Shell shell, DockItem item) : PanelApp(shell
     }
 
     [Command]
-    private void Half(int part)
+    private void Place(int part)
     {
         Shell.ClosePanel();
         Shell.Arrange(item.Windows[0], part);

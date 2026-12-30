@@ -5,12 +5,12 @@ namespace Meridian.Ui;
 
 /// <summary>Over the bar while the pointer rests on it: an app's windows, live, or only a name. It never takes the
 /// keyboard, and goes when the pointer leaves both it and what it is about.</summary>
-public sealed partial class PreviewApp(Shell shell, long about, string name, DockItem? item, MonitorSpot spot, float centre, float half) : App
+public sealed partial class PreviewApp(Shell shell, long about, string name, DockItem? item, MonitorSpot spot, float centre, float half) : SkinnedApp
 {
     /// <summary>The window, for the shell to place, raise and close.</summary>
     public AppWindow Own => Window;
 
-    private const float CardWide = 232, Picture = 145, Caption = 32, Pad0 = 8;
+    private const float CardWide = 232, Picture = 145, Strip = 32, Pad0 = 8;
     private readonly Thumbs _thumbs = new();
     private double _outSince = -1, _watchAt;
 
@@ -22,11 +22,12 @@ public sealed partial class PreviewApp(Shell shell, long about, string name, Doc
     {
         if (item is not { Windows.Count: > 0 })
         {
-            return (Math.Min(360, 28 + (name.Length * 7.4f)), 32);
+            return (Math.Min(360, 28 + (name.Length * Shell.Skin.Advance)), 32);
         }
 
         int shown = Math.Min(item.Windows.Count, Fits(spot));
-        return ((shown * (CardWide + Pad0)) + Pad0, Picture + Caption + (Pad0 * 2));
+        float edges = EdgeWide(Shell.Skin) * 2;
+        return ((shown * (CardWide + Pad0)) + Pad0 + edges, Picture + Strip + (Pad0 * 2) + edges);
     }
 
     protected override void Started(UiContext ui)
@@ -34,7 +35,7 @@ public sealed partial class PreviewApp(Shell shell, long about, string name, Doc
         shell.Opened(this);
         if (!ui.IsHeadless)
         {
-            Surface.Adopt(Window.Native.Window, false, item is { Windows.Count: > 0 } ? Surface.Corner.Round : Surface.Corner.Small);
+            Surface.Adopt(Window.Native.Window, false, item is { Windows.Count: > 0 } ? Shell.Skin.Corner : Shell.Skin.Corner == Surface.Corner.Round ? Surface.Corner.Small : Shell.Skin.Corner);
         }
 
         _watchAt = Now + 0.15;
@@ -81,12 +82,19 @@ public sealed partial class PreviewApp(Shell shell, long about, string name, Doc
             At(_watchAt, WatchCommand);
         }
 
-        Root.Fill(theme.Surface).Border(1, theme.Border).Radius(Look.Card);
+        Frame(theme);
         if (item is not { Windows.Count: > 0 })
         {
+            // Only a name is a tooltip, which the period themes colour as one.
+            bool isTip = Skin.IsPeriod;
+            if (isTip)
+            {
+                Root.Fill(theme.Tooltip).Border(1, theme.Border).Pad(1);
+            }
+
             using (Row().FillWidth().FillHeight().Center())
             {
-                Text(name).Small().Ellipsis().MaxWidth(340);
+                Text(name).Small().TextColor(isTip ? theme.TooltipText : theme.Text).Ellipsis().MaxWidth(340);
             }
 
             return;
@@ -103,17 +111,18 @@ public sealed partial class PreviewApp(Shell shell, long about, string name, Doc
         }
 
         _thumbs.End();
+        Rim();
     }
 
     private void Card(Theme theme, int i, TaskWindow window, nint own)
     {
-        using (Column(id: i + 1, label: window.Title).Size(CardWide, Picture + Caption).Radius(Look.Control)
-            .HoverFill(theme.Hover).PressedFill(theme.Pressed).OnClick(ShowCommand(i)).OnMiddleClick(CloseCommand(i)).Role(Role.Button))
+        using (Column(id: i + 1, label: window.Title).Size(CardWide, Picture + Strip).Key(theme)
+            .OnClick(ShowCommand(i)).OnMiddleClick(CloseCommand(i)).Role(Role.Button))
         {
-            using (Row().FillWidth().Height(Caption).PadStart(8).Gap(4).ItemsCenter())
+            using (Row().FillWidth().Height(Strip).PadStart(8).Gap(4).ItemsCenter())
             {
                 Text(window.Title).Small().Ellipsis().Grow().MinWidth(0);
-                using (Column().Size(28).Center().Radius(Look.Control).HoverFill(theme.Hover).PressedFill(theme.Pressed)
+                using (Column().Size(28).Center().Key(theme)
                     .OnClick(CloseCommand(i)).Role(Role.Button).Label("Close this window"))
                 {
                     Icon(Marks.Close).Size(16).TextColor(theme.MutedText).Decorative();
@@ -124,7 +133,7 @@ public sealed partial class PreviewApp(Shell shell, long about, string name, Doc
             {
                 if (item!.Icon is { } icon)
                 {
-                    Image(icon).Size(40);
+                    Image(Dressed(icon, 40)).Size(40);
                 }
             }
         }
@@ -136,8 +145,9 @@ public sealed partial class PreviewApp(Shell shell, long about, string name, Doc
 
         (float w, float h) = Thumbs.SizeOf(own, window.Handle);
         float room = CardWide - 8, fit = Math.Min(room / w, (Picture - 4) / h);
-        float x = Pad0 + (i * (CardWide + Pad0)) + 4 + ((room - (w * fit)) / 2);
-        float y = Pad0 + Caption + ((Picture - 4 - (h * fit)) / 2);
+        float edge = EdgeWide(Skin);
+        float x = edge + Pad0 + (i * (CardWide + Pad0)) + 4 + ((room - (w * fit)) / 2);
+        float y = edge + Pad0 + Strip + ((Picture - 4 - (h * fit)) / 2);
         _thumbs.Show(own, window.Handle, x, y, w * fit, h * fit, Context.Scale);
     }
 

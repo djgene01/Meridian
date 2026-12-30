@@ -8,7 +8,7 @@ public sealed partial class LoadApp(Shell shell) : PanelApp(shell, PanelKind.Loa
 {
     public override float Width => 400;
 
-    public override float Height => 560;
+    public override float Height => 602;
 
     protected override bool FitsContent => true;
 
@@ -28,7 +28,7 @@ public sealed partial class LoadApp(Shell shell) : PanelApp(shell, PanelKind.Loa
                 using (Row().FillWidth().ItemsBaseline())
                 {
                     Text("Processor, last minute").Small().Muted().Grow();
-                    Text($"{load.Cpu * 100:0}%").Font(Look.Figures).Title();
+                    Text($"{load.Cpu * 100:0}%").Font(Skin.Figures).Title();
                 }
 
                 Plot(Shell.CpuPast, 1.5f, 0.14f, label: "Processor load").FillWidth().Height(64).TextColor(theme.Accent);
@@ -39,7 +39,7 @@ public sealed partial class LoadApp(Shell shell) : PanelApp(shell, PanelKind.Loa
             {
                 using (Row().FillWidth().Gap(16).ItemsBaseline())
                 {
-                    Text("Network, last minute").Small().Muted().Grow();
+                    Text("Network, last minute").Small().Muted().Wrap().Grow().MinWidth(0);
                     Speed("Down", load.Down);
                     Speed("Up", load.Up);
                 }
@@ -64,7 +64,7 @@ public sealed partial class LoadApp(Shell shell) : PanelApp(shell, PanelKind.Loa
             }
 
             Busy(theme);
-            Button("Open Task Manager", TasksCommand).FillWidth();
+            Push("Open Task Manager", TasksCommand).FillWidth();
         }
     }
 
@@ -75,11 +75,11 @@ public sealed partial class LoadApp(Shell shell) : PanelApp(shell, PanelKind.Loa
             Text(way).Caption().Muted();
             if (bytes >= 1_000_000)
             {
-                Text($"{bytes / 1_000_000:0.0} MB/s").Font(Look.Figures).Small();
+                Text($"{bytes / 1_000_000:0.0} MB/s").Font(Skin.Figures).Small();
             }
             else
             {
-                Text($"{bytes / 1000:0} KB/s").Font(Look.Figures).Small();
+                Text($"{bytes / 1000:0} KB/s").Font(Skin.Figures).Small();
             }
         }
     }
@@ -92,7 +92,7 @@ public sealed partial class LoadApp(Shell shell) : PanelApp(shell, PanelKind.Loa
             using (Row().FillWidth().ItemsBaseline())
             {
                 Text(name).Small().Grow();
-                Text($"{used / 1073741824.0:0.0} of {total / 1073741824.0:0} GB").Font(Look.Figures).Small().Muted();
+                Text($"{used / 1073741824.0:0.0} of {total / 1073741824.0:0} GB").Font(Skin.Figures).Small().Muted();
             }
 
             Progress(part, part > 0.92f ? theme.Error : theme.MutedText, label: name).FillWidth().Height(3);
@@ -107,7 +107,7 @@ public sealed partial class LoadApp(Shell shell) : PanelApp(shell, PanelKind.Loa
             {
                 Text("Busiest now").Small().Muted().Grow();
                 Text("Processor").Caption().Muted().MinWidth(72).TextAlign(TextAlign.End);
-                Text("Memory").Caption().Muted().Width(80).TextAlign(TextAlign.End);
+                Text("Memory").Caption().Muted().Width(92).TextAlign(TextAlign.End);
             }
 
             if (Shell.Busiest.Count == 0)
@@ -121,8 +121,8 @@ public sealed partial class LoadApp(Shell shell) : PanelApp(shell, PanelKind.Loa
                 using (Row(id: i + 1).FillWidth().Height(22).ItemsCenter())
                 {
                     Text(busy.Name).Small().Ellipsis().Grow().MinWidth(0);
-                    Text($"{busy.Cpu * 100:0.0}%").Font(Look.Figures).Small().Width(72).TextAlign(TextAlign.End);
-                    Text($"{busy.Memory / 1048576:N0} MB").Font(Look.Figures).Small().Muted().Width(80).TextAlign(TextAlign.End);
+                    Text($"{busy.Cpu * 100:0.0}%").Font(Skin.Figures).Small().Width(72).TextAlign(TextAlign.End);
+                    Text($"{busy.Memory / 1048576:N0} MB").Font(Skin.Figures).Small().Muted().Width(92).TextAlign(TextAlign.End);
                 }
             }
         }

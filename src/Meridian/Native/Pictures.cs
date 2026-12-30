@@ -52,24 +52,38 @@ public static unsafe partial class Pictures
     private static partial int GetIconInfo(nint icon, out ICONINFO info);
 
     /// <summary>The icon Windows shows for a file or an app, from its shell path.</summary>
-    public static ImageSource? OfItem(IShellItem2? item, int size)
+    public static ImageSource? OfItem(IShellItem2? item, int size, bool thumbnail = false)
     {
         if (item is not IShellItemImageFactory factory)
         {
             return null;
         }
 
-        // Icon only: a thumbnail would make a picture file's icon the picture.
-        if (factory.GetImage(new SIZE { Width = size, Height = size }, 0x4, out nint bitmap) < 0 || bitmap == 0)
+        // Icon only, unless asked: a thumbnail makes a picture file's icon the picture.
+        if (factory.GetImage(new SIZE { Width = size, Height = size }, thumbnail ? 0 : 0x4, out nint bitmap) < 0 || bitmap == 0)
         {
             return null;
         }
 
         try
         {
-            return Read(bitmap, premultiplied: true) is var (pixels, width, height)
-                ? ImageSource.FromPixels(width, height, pixels)
-                : null;
+            if (Read(bitmap, premultiplied: true) is not var (pixels, width, height))
+            {
+                return null;
+            }
+
+            if (!thumbnail && size > Plain && width == height && IsFramed(pixels, width))
+            {
+                return OfItem(item, Plain);
+            }
+
+            if (width != height)
+            {
+                (pixels, width) = (Squared(pixels, width, height), Math.Max(width, height));
+                height = width;
+            }
+
+            return Kept(width, height, pixels);
         }
         finally
         {
@@ -106,13 +120,62 @@ public static unsafe partial class Pictures
                 }
             }
 
-            return ImageSource.FromPixels(width, height, pixels);
+            return Kept(width, height, pixels);
         }
         finally
         {
             DeleteObject(info.Color);
             DeleteObject(info.Mask);
         }
+    }
+
+    /// <summary>In the middle of a square, as an icon is.</summary>
+    // The size every icon has without a frame.
+    private const int Plain = 48;
+
+    /// <summary>Whether this is a small icon in the middle of the thin frame Windows draws when a larger one is asked for
+    /// than the program has: a line along every edge, and nothing for some way inside it.</summary>
+    private static bool IsFramed(byte[] pixels, int side)
+    {
+        int inside = side / 8;
+        for (int along = inside; along < side - inside; along++)
+        {
+            for (int edge = 0; edge < 4; edge++)
+            {
+                bool hasLine = false;
+                for (int deep = 0; deep < inside; deep++)
+                {
+                    int far = side - 1 - deep;
+                    (int x, int y) = edge switch { 0 => (along, deep), 1 => (along, far), 2 => (deep, along), _ => (far, along) };
+                    bool isThere = pixels[(((y * side) + x) * 4) + 3] != 0;
+                    if (isThere && deep > 3)
+                    {
+                        return false;
+                    }
+
+                    hasLine |= isThere;
+                }
+
+                if (!hasLine)
+                {
+                    return false;
+                }
+            }
+        }
+
+        return true;
+    }
+
+    private static byte[] Squared(byte[] pixels, int width, int height)
+    {
+        int side = Math.Max(width, height), left = (side - width) / 2, top = (side - height) / 2;
+        byte[] square = new byte[side * side * 4];
+        for (int y = 0; y < height; y++)
+        {
+            pixels.AsSpan(y * width * 4, width * 4).CopyTo(square.AsSpan((((y + top) * side) + left) * 4));
+        }
+
+        return square;
     }
 
     private static (byte[] Pixels, int Width, int Height)? Read(nint bitmap, bool premultiplied)

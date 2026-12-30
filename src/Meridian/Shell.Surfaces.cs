@@ -19,21 +19,27 @@ public enum PanelKind
 
 public sealed partial class Shell
 {
-    /// <summary>From the bar's top edge to the panel over it, and round the sides.</summary>
-    public const float Margin = 8;
+    /// <summary>The theme in use, which also says how high the bar is and what is left free round it.</summary>
+    public static Skin Skin { get; private set; } = Skins.Meridian;
 
-    public const float BarHeight = 40;
+    /// <summary>From the bar's top edge to the panel over it, and round the sides.</summary>
+    public static float Margin => Skin.Margin;
 
     private readonly List<App> _surfaces = [];
     private readonly List<BarApp> _bars = [];
     private BarApp? _anchor;
     private UiContext? _ui;
+
+    /// <summary>The text size Windows asks for, as a multiple.</summary>
+    public float TextScale => _ui?.TextScale ?? 1;
     private PanelApp? _panel;
     private PreviewApp? _preview;
     private SettingsApp? _settings;
     private NoticeApp? _notice;
 
-    public Theme Theme { get; private set; } = Look.Make(LookMode.Dark, 0, null);
+    public Theme Theme { get; private set; } = Look.Make(Skins.Meridian, LookMode.Dark, 0, null).Panels;
+
+    private Theme BarTheme { get; set; } = Look.Make(Skins.Meridian, LookMode.Dark, 0, null).Bar;
 
     public PanelKind OpenKind => _panel?.Kind ?? PanelKind.None;
 
@@ -54,26 +60,32 @@ public sealed partial class Shell
         X = spot.Bounds.Left + (int)(Margin * spot.Scale),
         Y = BarTop(spot),
         Width = (int)(spot.Bounds.Width / spot.Scale) - (int)(Margin * 2),
-        Height = (int)BarHeight,
+        Height = (int)Skin.BarHeight,
     };
 
-    private static int BarTop(MonitorSpot spot) => spot.Bounds.Bottom - (int)((BarHeight + 4) * spot.Scale);
+    private static int BarTop(MonitorSpot spot) => spot.Bounds.Bottom - (int)((Skin.BarHeight + Skin.Under) * spot.Scale);
 
     public void AnchorStarted(UiContext ui)
     {
         _ui = ui;
         ApplyLook();
         Start();
+        OpenDesks();
         OpenOtherBars();
     }
 
     public void Opened(App surface)
     {
         _surfaces.Add(surface);
-        surface.Theme = Theme;
+        surface.Theme = surface is BarApp ? BarTheme : Theme;
         if (surface is BarApp bar)
         {
             _bars.Add(bar);
+        }
+        else if (surface is DeskApp desk)
+        {
+            _desks.Add(desk);
+            _deskCount = _desks.Count;
         }
     }
 
@@ -83,6 +95,11 @@ public sealed partial class Shell
         if (surface is BarApp bar)
         {
             _bars.Remove(bar);
+        }
+        else if (surface is DeskApp desk)
+        {
+            _desks.Remove(desk);
+            _deskCount = _desks.Count;
         }
 
         if (surface == _panel)
@@ -108,23 +125,48 @@ public sealed partial class Shell
         Refresh();
     }
 
-    public void Refresh()
+    public void Refresh(bool desks = true)
     {
         foreach (App surface in _surfaces)
         {
-            surface.Invalidate();
+            if (desks || surface is not DeskApp)
+            {
+                surface.Invalidate();
+            }
         }
     }
 
     public void ApplyLook()
     {
-        Theme = Look.Make(Settings.Look, Settings.Accent, _ui?.SystemAccent);
+        Skin was = Skin;
+        Skin = Skins.Of(Settings.Theme);
+        (Theme, BarTheme) = Look.Make(Skin, Settings.Look, Settings.Accent, _ui?.SystemAccent);
         foreach (App surface in _surfaces)
         {
-            surface.Theme = Theme;
+            surface.Theme = surface is BarApp ? BarTheme : Theme;
         }
 
+        ArrangeDesk();
+        ReadBackdrops();
         Refresh();
+        if (was != Skin && !IsDry && _anchor?.Own.IsOpen == true)
+        {
+            // The bar's place, height and corners are the theme's too.
+            // They move rather than open again: a window that opens takes the keyboard from the settings.
+            ClosePanel();
+            foreach (BarApp bar in _bars)
+            {
+                Surface.Shape(bar.Own.Native.Window, Skin.Corner);
+                Place(bar);
+            }
+        }
+    }
+
+    public void SetTheme(string id)
+    {
+        Settings.Theme = id;
+        Save();
+        ApplyLook();
     }
 
     public ColorF? WindowsAccent => _ui?.SystemAccent;
@@ -152,18 +194,26 @@ public sealed partial class Shell
         }
 
         ClosePanel();
+        RememberFront();
         foreach (BarApp bar in _bars.Where(b => b != _anchor).ToArray())
         {
             bar.Own.Close();
         }
 
-        MonitorSpot main = Monitors.All()[0];
-        _anchor.Spot = main;
-        Win.SetWindowPos(
-            _anchor.Own.Native.Window, Win.TopMost,
-            main.Bounds.Left + (int)(Margin * main.Scale), BarTop(main),
-            main.Bounds.Width - (int)(Margin * 2 * main.Scale), (int)(BarHeight * main.Scale), Win.SwpNoActivate);
+        CloseDesks();
+        _anchor.Spot = Monitors.All()[0];
+        Place(_anchor);
+        OpenDesks();
         OpenOtherBars();
+    }
+
+    private static void Place(BarApp bar)
+    {
+        MonitorSpot spot = bar.Spot;
+        Win.SetWindowPos(
+            bar.Own.Native.Window, Win.TopMost,
+            spot.Bounds.Left + (int)(Margin * spot.Scale), BarTop(spot),
+            spot.Bounds.Width - (int)(Margin * 2 * spot.Scale), (int)(Skin.BarHeight * spot.Scale), Win.SwpNoActivate);
     }
 
     /// <summary>Hides the bar of a screen that an app fills, and shows the others.</summary>
@@ -226,12 +276,7 @@ public sealed partial class Shell
 
     private void Open(PanelApp panel, MonitorSpot spot, float centre)
     {
-        nint front = Win.GetForegroundWindow();
-        if (!IsOwn(front))
-        {
-            _before = front;
-        }
-
+        RememberFront();
         ClosePanel(givesBack: false);
         ClosePreview();
         if (_ui == null)
@@ -256,7 +301,9 @@ public sealed partial class Shell
 
         _ui.OpenWindow(panel, panel.Kind == PanelKind.Overview
             ? OverviewApp.Options(spot)
-            : OverBar(spot, panel.Side, centre, panel.Width, panel.Height, panel.Name));
+            : panel.OpensAt is { } at
+            ? AtPoint(spot, at, panel.Width, panel.Height + SkinnedApp.FrameRoom(Skin), panel.Name)
+            : OverBar(spot, panel.Side, centre, panel.Width, panel.Height + SkinnedApp.FrameRoom(Skin), panel.Name));
         Refresh();
     }
 
@@ -284,6 +331,13 @@ public sealed partial class Shell
         };
     }
 
+    private static WindowOptions AtPoint(MonitorSpot spot, POINT at, float width, float height, string title) =>
+        OverBar(spot, PanelSide.Start, 0, width, height, title) with
+        {
+            X = Math.Min(at.X, spot.Bounds.Right - (int)((width + 4) * spot.Scale)),
+            Y = Math.Max(spot.Bounds.Top, Math.Min(at.Y, BarTop(spot) - (int)((Margin + height) * spot.Scale))),
+        };
+
     public void ClosePanel() => ClosePanel(givesBack: true);
 
     private void ClosePanel(bool givesBack)
@@ -302,6 +356,16 @@ public sealed partial class Shell
     // The window that had the keyboard before a panel took it.
     private nint _before;
 
+    // The settings are a window like any other here; bars and panels are not.
+    private void RememberFront()
+    {
+        nint front = Win.GetForegroundWindow();
+        if (!IsOwn(front) || IsDesk(front) || (_settings?.Own.IsOpen == true && _settings.Own.Native.Window == front))
+        {
+            _before = front;
+        }
+    }
+
     private static bool IsOwn(nint hwnd)
     {
         Win.GetWindowThreadProcessId(hwnd, out uint process);
@@ -314,7 +378,8 @@ public sealed partial class Shell
         nint to = _before;
         if (to == 0 || !Win.IsWindow(to) || !Win.IsWindowVisible(to) || Win.IsIconic(to) || Win.CloakOf(to) != 0)
         {
-            to = Windows.FirstOrDefault(w => !w.IsMinimized && !IsOwn(w.Handle))?.Handle ?? Win.GetShellWindow();
+            to = Windows.FirstOrDefault(w => !w.IsMinimized && !IsOwn(w.Handle))?.Handle ?? 0;
+            to = to != 0 ? to : DeskWindow() is not 0 and nint desk ? desk : Win.GetShellWindow();
         }
 
         _before = 0;
@@ -378,7 +443,14 @@ public sealed partial class Shell
         }
 
         _notice = new NoticeApp(this, notice);
-        _ui.OpenWindow(_notice, OverBar(_anchor.Spot, PanelSide.End, 0, NoticeApp.Wide, NoticeApp.High, "Meridian"));
+        _ui.OpenWindow(_notice, OverBar(_anchor.Spot, PanelSide.End, 0, NoticeApp.Wide, NoticeApp.High + SkinnedApp.FrameRoom(Skin), "Notice"));
+    }
+
+    /// <summary>The settings, at the wallpapers.</summary>
+    public void OpenWallpapers()
+    {
+        OpenSettings();
+        _settings?.ShowAt("wallpaper");
     }
 
     public void OpenSettings()

@@ -145,7 +145,7 @@ public sealed unsafe class Tray(Shell shell)
     private void Publish()
     {
         List<TrayIcon> shown = [.. _icons.Where(icon => !icon.Hidden && icon.Icon != null)];
-        shell.OnUi(() => shell.TrayIcons = shown);
+        shell.OnUi(() => shell.TrayIcons = shown, desks: false);
     }
 
     /// <summary>Tells the icon's app that it was clicked, as Explorer would.</summary>

@@ -50,6 +50,51 @@ public sealed partial class Shell
         }
     }
 
+    /// <summary>A desktop of a made-up traveller: nothing of the real one is read.</summary>
+    private void TakeSampleDesk()
+    {
+        const string Home = @"C:\Atlas\Desktop\";
+        (string Name, DeskKind Kind)[] files =
+        [
+            ("Expedition", DeskKind.Folder), ("Maps", DeskKind.Folder), ("Field notes.docx", DeskKind.File), ("Route plan.pdf", DeskKind.File),
+            ("Budget for the northern crossing.xlsx", DeskKind.File), ("packing.txt", DeskKind.File), ("Edge", DeskKind.Link), ("Paint", DeskKind.Link),
+            ("Terminal", DeskKind.Link), ("Calculator", DeskKind.Link),
+        ];
+        DeskItems =
+        [
+            new DeskItem { Id = 5001, Path = "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}", Name = "This PC", Kind = DeskKind.Place },
+            new DeskItem { Id = 5002, Path = Desk.Bin, Name = "Recycle Bin", Kind = DeskKind.Bin },
+            .. files.Select(static (file, i) => new DeskItem { Id = 5010 + i, Path = Home + file.Name, Name = file.Name, Kind = file.Kind }),
+        ];
+        Settings.DeskPlaces = [];
+        ArrangeDesk();
+        Pool("Desktop icons", () =>
+        {
+            string room = Directory.CreateTempSubdirectory("Meridian").FullName;
+            List<AppEntry> installed = AppIndex.Read();
+            foreach (DeskItem item in DeskItems)
+            {
+                // What Windows draws for a file of that kind.
+                string path = item.IsReal ? Path.Combine(room, item.Name) : item.Path;
+                if (item.Kind == DeskKind.Folder)
+                {
+                    Directory.CreateDirectory(path);
+                }
+                else if (item.Kind == DeskKind.File)
+                {
+                    File.WriteAllText(path, "");
+                }
+
+                item.Icon = item.Kind == DeskKind.Link
+                    ? installed.FirstOrDefault(app => app.Name.Contains(item.Name, StringComparison.Ordinal)) is { } app ? AppIndex.ReadIcon(app) : null
+                    : Desk.ReadIcon(path, item.Kind);
+            }
+
+            Directory.Delete(room, true);
+            OnUi(static () => { });
+        });
+    }
+
     /// <summary>The apps of the made-up computer, some pinned and some with a window.</summary>
     private void TakeSampleApps(List<AppEntry> installed)
     {
@@ -59,5 +104,10 @@ public sealed partial class Shell
         Settings.Pins = [.. pins.Select(app => app.Id)];
         Windows = [.. pins.Take(3).Select((app, i) => new TaskWindow(i + 1, app.Name, app.Id, null, 0, false))];
         Front = 2;
+        TrayIcons =
+        [
+            .. apps.Where(app => app.Name is "Clock" or "Microsoft Store" or "Photos")
+                .Select((app, i) => new TrayIcon { Key = i + 1, Tip = app.Name, Icon = AppIndex.ReadIcon(app) }),
+        ];
     }
 }

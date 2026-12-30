@@ -26,14 +26,13 @@ public sealed partial class TrayApp(Shell shell) : PanelApp(shell, PanelKind.Tra
 
             foreach (TrayIcon icon in Shell.TrayIcons)
             {
-                using (Row(id: icon.Key).FillWidth().Height(36).PadX(8).Gap(12).ItemsCenter().Radius(Look.Control).KeepSize()
-                    .HoverFill(theme.Hover).PressedFill(theme.Pressed)
+                using (Row(id: icon.Key).FillWidth().Height(36).PadX(8).Gap(12).ItemsCenter().Key(theme).KeepSize()
                     .OnClick(PressCommand(icon.Key)).OnDoubleClick(TwiceCommand(icon.Key)).OnContextMenu(MenuCommand(icon.Key))
                     .Role(Role.Button).RingsFocus())
                 {
                     if (icon.Icon is { } picture)
                     {
-                        Image(picture).Size(18).Fit(ImageFit.Contain).Decorative();
+                        Image(Dressed(picture, 18)).Size(18).Fit(ImageFit.Contain).Decorative();
                     }
 
                     if (icon.Tip.Length > 0)

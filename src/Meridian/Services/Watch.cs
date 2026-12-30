@@ -183,6 +183,18 @@ public sealed unsafe class Watch
             return true;
         }
 
+        // Windows would show its own desktop, over the one that is drawn here.
+        if (key == 'D' && _shell.HasDesk && Win.GetAsyncKeyState(0x11) >= 0 && Win.GetAsyncKeyState(0x10) >= 0 && Win.GetAsyncKeyState(0x12) >= 0)
+        {
+            if (down)
+            {
+                _shell.OnUi(_shell.ShowDesktop);
+            }
+
+            _swallowedTab = true;
+            return true;
+        }
+
         return false;
     }
 

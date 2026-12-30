@@ -277,6 +277,9 @@ public static unsafe partial class Win
     public static partial short GetAsyncKeyState(int key);
 
     [LibraryImport("user32")]
+    public static partial nint WindowFromPoint(POINT at);
+
+    [LibraryImport("user32")]
     [return: MarshalAs(UnmanagedType.Bool)]
     public static partial bool ChangeWindowMessageFilterEx(nint hwnd, uint message, uint action, nint info);
 

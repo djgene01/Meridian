@@ -47,16 +47,43 @@ public sealed partial class LauncherApp(Shell shell) : PanelApp(shell, PanelKind
 
         Add("Lock", "Command", Marks.Lock, () => { Shell.ClosePanel(); Shell.Lock(); });
         Add("Sleep", "Command", Marks.Sleep, () => { Shell.ClosePanel(); Shell.Sleep(); });
-        Add("Sign out", "Shows the power buttons", Marks.SignOut, ShowPower);
-        Add("Restart", "Shows the power buttons", Marks.Restart, ShowPower);
-        Add("Shut down", "Shows the power buttons", Marks.Power, ShowPower);
+        Add("Sign out", "Asks first", Marks.SignOut, () => AskToLeave(Leaving.SignOut));
+        Add("Restart", "Asks first", Marks.Restart, () => AskToLeave(Leaving.Restart));
+        Add("Shut down", "Asks first", Marks.Power, () => AskToLeave(Leaving.ShutDown));
         Add("Show all windows", "Command", Marks.Overview, () => Shell.Toggle(PanelKind.Overview, Spot));
+        Add("Show the desktop", "Command", Marks.Desktop, Shell.ShowDesktop);
         Add("New desktop", "Command", Marks.Plus, () => { Shell.ClosePanel(); Shell.AddDesktop(); });
+        if (Shell.DesktopRow.Names.Count > 1)
+        {
+            Add("Close this desktop", "Its windows move to the next", Marks.Close, () => { Shell.ClosePanel(); Shell.CloseDesktop(); });
+        }
+
+        Add("Timer", "Type how long: timer 10, timer 1 h 30 min bread", Marks.Timer, () => { _query.SetText("timer 10 min"); Typed(); });
+        Add("Take a screenshot", "Command", Marks.Crop, () => Shell.OpenPath("ms-screenclip:"));
+        Add("Recycle bin", "Opens the folder", Marks.Bin, () => Shell.OpenPath("shell:RecycleBinFolder"));
         Add(Shell.IsDarkMode ? "Light mode" : "Dark mode", "Command", Marks.Dark, () => { Shell.SetDarkMode(!Shell.IsDarkMode); Shell.ClosePanel(); });
         Add(Shell.IsAwake ? "Let the computer sleep" : "Keep awake", "Command", Marks.Awake, () => { Shell.SetAwake(!Shell.IsAwake); Shell.ClosePanel(); });
         Add("Task Manager", "Command", Marks.Gauge, () => Shell.OpenPath("taskmgr.exe"));
         Add("Meridian settings", "Command", Marks.Sliders, Shell.OpenSettings);
+        if (Shell.Settings.DrawsDesktop)
+        {
+            Add("Wallpaper", "Choose what is behind the icons", Marks.Picture, Shell.OpenWallpapers);
+            if (Shell.Wallpaper.From == WallpaperFrom.Folder)
+            {
+                Add("Next wallpaper", "The next picture of the folder", Marks.Picture, () => { Shell.ClosePanel(); Shell.NextWallpaper(); });
+            }
+
+            bool shown = Shell.Settings.ShowDeskIcons;
+            Add(shown ? "Hide the desktop icons" : "Show the desktop icons", "Command", Marks.Desktop,
+                () => { Shell.ClosePanel(); Shell.SetDeskIcons(Shell.Settings.DeskIconSize, !shown); });
+        }
+
         Add("Quit Meridian", "Command", Marks.Close, Shell.Quit);
+        foreach (Skin skin in Skins.All)
+        {
+            Add($"{skin.Name} theme", skin.Year > 0 ? $"{skin.About}, {skin.Year}" : skin.About, Marks.Dark, () => Shell.SetTheme(skin.Id));
+        }
+
         Page("Display", "display");
         Page("Sound", "sound");
         Page("Bluetooth and devices", "bluetooth");
@@ -76,6 +103,13 @@ public sealed partial class LauncherApp(Shell shell) : PanelApp(shell, PanelKind
     }
 
     // A name typed and Enter pressed must not end the session: the buttons below do that.
+    private void AskToLeave(Leaving way)
+    {
+        _powerOpen = true;
+        Ask(way);
+        Invalidate();
+    }
+
     private void ShowPower()
     {
         _powerOpen = true;
@@ -112,7 +146,17 @@ public sealed partial class LauncherApp(Shell shell) : PanelApp(shell, PanelKind
 
         _heads = [];
         string query = _query.Value.Trim();
-        if (Calculator.TryWorkOut(query, out string answer))
+        if (Countdown.TryRead(query, out TimeSpan length, out string timer))
+        {
+            string ends = $"Ends at {DateTime.Now + length:t}";
+            _hits.Add(new Hit(800_002, $"Start a timer of {Countdown.Say(length)}", timer.Length > 0 ? $"{timer}. {ends}" : ends, null, Marks.Timer, () =>
+            {
+                Shell.StartTimer(length, timer);
+                Shell.ClosePanel();
+            }));
+        }
+
+        if (Units.TryConvert(query, out string answer) || Calculator.TryWorkOut(query, out answer))
         {
             _hits.Add(new Hit(800_000, answer, "Enter copies the answer", null, Marks.Sum, () =>
             {
@@ -211,7 +255,7 @@ public sealed partial class LauncherApp(Shell shell) : PanelApp(shell, PanelKind
             Fill();
         }
 
-        using (Column().FillWidth().FillHeight())
+        using (Column().FillWidth().Grow().MinHeight(0))
         {
             using (Row().FillWidth().Height(60).PadX(20).Gap(14).ItemsCenter().BorderBottom(1, theme.Border)
                 .OnKey(Keys.Down, StepCommand(1)).OnKey(Keys.Up, StepCommand(-1))
@@ -222,8 +266,13 @@ public sealed partial class LauncherApp(Shell shell) : PanelApp(shell, PanelKind
                 .OnKey(Keys.Escape, LeaveNowCommand))
             {
                 Icon(Marks.Search).Size(20).TextColor(theme.MutedText).Decorative();
-                TextField(_query, "Search apps, files and settings, or type a sum", id: FieldId, label: "Search")
-                    .Grow().Lead().Fill(ColorF.Transparent).Border(0, ColorF.Transparent).Pad(0).FocusRing(false).OnChange(TypedCommand);
+                Skin skin = Skin;
+                using (Row().Grow().MinWidth(0).Height(34).PadX(skin.IsChiselled ? 8 : 0).ItemsCenter()
+                    .Fill(skin.IsChiselled ? theme.Field : ColorF.Transparent).Edge(skin, Relief.Sunken))
+                {
+                    TextField(_query, "Search, or try a sum, 5 km in miles, timer 10", id: FieldId, label: "Search")
+                        .Grow().Lead().Fill(ColorF.Transparent).Border(0, ColorF.Transparent).Pad(0).FocusRing(false).OnChange(TypedCommand);
+                }
             }
 
             using (Row().FillWidth().Grow().MinHeight(0))
@@ -245,7 +294,7 @@ public sealed partial class LauncherApp(Shell shell) : PanelApp(shell, PanelKind
         {
             using (Column().Grow().FillHeight().Pad(20).Gap(4))
             {
-                Text(Shell.Apps.IsLoaded ? "Nothing has that name." : "Reading the list of apps. This takes a second or two after the start.").Small().Muted();
+                Text(Shell.Apps.IsLoaded ? "Nothing has that name." : "Reading the list of apps. This takes a second or two after the start.").Small().Muted().Wrap();
             }
 
             return;
@@ -266,41 +315,41 @@ public sealed partial class LauncherApp(Shell shell) : PanelApp(shell, PanelKind
     {
         Hit hit = _hits[row];
         bool lit = row == _active;
+        Inks inks = Skin.RowInksOr(theme, lit);
         using (Column(id: hit.Id).FillWidth())
         {
             if (Array.BinarySearch(_heads, row) >= 0)
             {
-                Text($"{LetterOf(hit.App!)}").Font(Look.Figures).Small().Muted().Height(HeadHigh).PadX(12).PadTop(8);
+                Text($"{LetterOf(hit.App!)}").Font(Skin.Figures).Small().Muted().Height(HeadHigh).PadX(12).PadTop(8);
             }
 
-            using (Row(label: hit.Name).FillWidth().Height(RowHigh).PadX(12).Gap(12).ItemsCenter().Radius(Look.Control)
-                .Fill(lit ? theme.Selection : ColorF.Transparent).HoverFill(lit ? theme.Selection : theme.Hover).PressedFill(theme.Pressed)
+            using (Row(label: hit.Name).FillWidth().Height(RowHigh).PadX(12).Gap(12).ItemsCenter().ListRow(theme, lit)
                 .OnClick(OpenRowCommand(row)).OnContextMenu(MenuCommand(row)).KeepsFocus().Role(Role.Option, lit))
             {
                 if (hit.Mark is { } mark)
                 {
                     using (Column().Size(24).Center().Decorative())
                     {
-                        Icon(mark).Size(20).TextColor(theme.MutedText);
+                        Icon(mark).Size(20).TextColor(inks.Muted);
                     }
                 }
                 else
                 {
-                    AppIcon(hit.App?.Icon, 24);
+                    AppIcon(hit.App?.Icon, 24, lit);
                 }
 
                 if (hit.Id == 800_000)
                 {
-                    Text(hit.Name).Font(Look.Figures).Heading().Grow().MinWidth(0).Ellipsis();
+                    Text(hit.Name).Font(Skin.Figures).Heading().TextColor(inks.Text).Grow().MinWidth(0).Ellipsis();
                 }
                 else
                 {
-                    Text(hit.Name).Grow().MinWidth(0).Ellipsis();
+                    Text(hit.Name).TextColor(inks.Text).Grow().MinWidth(0).Ellipsis();
                 }
 
                 if (IsSearching)
                 {
-                    Text(hit.Detail).Caption().Muted().MaxWidth(300).Ellipsis(EllipsisAt.Start);
+                    Text(hit.Detail).Caption().TextColor(inks.Muted).MaxWidth(300).Ellipsis(EllipsisAt.Start);
                 }
             }
 
@@ -336,8 +385,7 @@ public sealed partial class LauncherApp(Shell shell) : PanelApp(shell, PanelKind
             for (int i = 0; i < Shell.Recent.Count; i++)
             {
                 FoundFile file = Shell.Recent[i];
-                using (Column(id: i + 1, label: file.Name).FillWidth().Height(48).PadX(12).JustifyCenter().Radius(Look.Control)
-                    .HoverFill(theme.Hover).PressedFill(theme.Pressed).KeepSize().OnClick(OpenRecentCommand(i)).Role(Role.Button).RingsFocus())
+                using (Column(id: i + 1, label: file.Name).FillWidth().Height(48).PadX(12).JustifyCenter().Key(theme).KeepSize().OnClick(OpenRecentCommand(i)).Role(Role.Button).RingsFocus())
                 {
                     Text(file.Name).Small().Ellipsis();
                     Text(file.Folder).Caption().Muted().Ellipsis(EllipsisAt.Start);
@@ -352,7 +400,7 @@ public sealed partial class LauncherApp(Shell shell) : PanelApp(shell, PanelKind
         {
             using (Row().FillWidth().Gap(4).ItemsCenter())
             {
-                Text("Enter opens, Ctrl+Enter opens as administrator, Ctrl+P pins").Caption().Muted().PadX(8).Grow();
+                Text("Enter opens, Ctrl+Enter opens as administrator, Ctrl+P pins").Caption().Muted().PadX(8).Ellipsis().Grow().MinWidth(0);
                 MarkButton(Marks.Sliders, "Meridian settings", SettingsCommand);
                 MarkButton(Marks.Lock, "Lock", LockCommand);
                 MarkButton(Marks.Power, "Power", PowerCommand).Expanded(_powerOpen);
@@ -360,7 +408,11 @@ public sealed partial class LauncherApp(Shell shell) : PanelApp(shell, PanelKind
 
             if (_powerOpen)
             {
-                PowerRow();
+                // In line with the words over it.
+                using (Column().FillWidth().PadX(8).PadBottom(4))
+                {
+                    PowerRow();
+                }
             }
         }
     }
@@ -452,5 +504,9 @@ public sealed partial class LauncherApp(Shell shell) : PanelApp(shell, PanelKind
     }
 
     [Command]
-    private void Power() => _powerOpen = !_powerOpen;
+    private void Power()
+    {
+        _powerOpen = !_powerOpen;
+        Stay();
+    }
 }

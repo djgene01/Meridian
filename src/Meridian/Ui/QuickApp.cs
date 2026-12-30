@@ -45,7 +45,7 @@ public sealed partial class QuickApp(Shell shell) : PanelApp(shell, PanelKind.Qu
         {
             if (playing.Cover is { } cover)
             {
-                Image(cover).Size(48).Fit(ImageFit.Cover).Radius(Look.Control).Decorative();
+                Image(cover).Size(48).Fit(ImageFit.Cover).Radius(Skin.Control).Decorative();
             }
 
             using (Column().Grow().MinWidth(0).Gap(2))
@@ -99,7 +99,7 @@ public sealed partial class QuickApp(Shell shell) : PanelApp(shell, PanelKind.Qu
                     }
                     else
                     {
-                        Text($"{sound.Level * 100:0}").Font(Look.Figures).FontSize(16).MinWidth(44).TextAlign(TextAlign.End);
+                        Text($"{sound.Level * 100:0}").Font(Skin.Figures).FontSize(16).MinWidth(44).TextAlign(TextAlign.End);
                     }
 
                     MarkButton(_soundOpen ? Marks.Up : Marks.Down, "Outputs and apps", OpenSoundCommand).Expanded(_soundOpen);
@@ -134,7 +134,7 @@ public sealed partial class QuickApp(Shell shell) : PanelApp(shell, PanelKind.Qu
                     }
 
                     Slider(_bright, BrightCommand).Grow().Label("Brightness");
-                    Text($"{bright * 100:0}").Font(Look.Figures).FontSize(16).MinWidth(44).TextAlign(TextAlign.End);
+                    Text($"{bright * 100:0}").Font(Skin.Figures).FontSize(16).MinWidth(44).TextAlign(TextAlign.End);
                     Box().Size(32).Decorative();
                 }
             }
@@ -151,8 +151,7 @@ public sealed partial class QuickApp(Shell shell) : PanelApp(shell, PanelKind.Qu
                 {
                     AudioDevice device = sound.Devices[i];
                     bool used = device.Id == sound.DeviceId;
-                    using (Row(id: 100 + i, label: device.Name).FillWidth().Height(32).PadX(8).Gap(8).ItemsCenter().Radius(Look.Control)
-                        .HoverFill(theme.Hover).PressedFill(theme.Pressed)
+                    using (Row(id: 100 + i, label: device.Name).FillWidth().Height(32).PadX(8).Gap(8).ItemsCenter().Key(theme)
                         .OnClick(DeviceCommand(i)).Role(Role.RadioButton, used).RingsFocus())
                     {
                         Text(device.Name).Small().TextColor(used ? theme.Text : theme.MutedText).Ellipsis().Grow().MinWidth(0);
@@ -248,16 +247,15 @@ public sealed partial class QuickApp(Shell shell) : PanelApp(shell, PanelKind.Qu
 
     private void Tile(Theme theme, int id, VectorPath mark, string name, string state, bool on, Command toggle, int span = 1)
     {
-        using (Row(id: id, label: name).FillWidth().Height(52).PadX(12).Gap(12).ItemsCenter().Radius(Look.Control)
-            .Fill(on ? theme.RaisedSurface : ColorF.Transparent).Border(1, on ? theme.RaisedSurface : theme.Border)
-            .HoverFill(theme.RaisedSurface).PressedFill(theme.Pressed)
+        Inks inks = Skin.HeldInksOr(theme, on);
+        using (Row(id: id, label: name).FillWidth().Height(52).PadX(12).Gap(12).ItemsCenter().Tile(theme, on)
             .CellSpan(span).OnClick(toggle).Role(Role.Switch, on).Description(state).RingsFocus())
         {
-            Icon(mark).Size(20).TextColor(on ? theme.Accent : theme.MutedText).Decorative();
+            Icon(mark).Size(20).TextColor(on ? inks.Accent : theme.MutedText).Decorative();
             using (Column().Grow().MinWidth(0))
             {
-                Text(name).Small().Ellipsis();
-                Text(state).Caption().Muted().Ellipsis();
+                Text(name).TextColor(inks.Text).Ellipsis();
+                Text(state).Small().TextColor(inks.Muted).Ellipsis();
             }
         }
     }
@@ -319,5 +317,9 @@ public sealed partial class QuickApp(Shell shell) : PanelApp(shell, PanelKind.Qu
     }
 
     [Command]
-    private void Power() => _powerOpen = !_powerOpen;
+    private void Power()
+    {
+        _powerOpen = !_powerOpen;
+        Stay();
+    }
 }

@@ -174,7 +174,7 @@ public static unsafe partial class WindowList
 
     public static void Close(nint hwnd) => Win.PostMessage(hwnd, Win.WmSysCommand, 0xF060, 0);
 
-    /// <summary>Puts a window over part of its monitor's work area: 0 all, 1 the left half, 2 the right.</summary>
+    /// <summary>Puts a window over one of <see cref="Zones.All"/> on its monitor.</summary>
     public static void Arrange(nint hwnd, int part)
     {
         if (part == 0)
@@ -198,15 +198,19 @@ public static unsafe partial class WindowList
             seen = whole;
         }
 
-        int half = spot.Work.Width / 2;
-        int left = part == 1 ? spot.Work.Left : spot.Work.Left + half;
+        Zone zone = Zones.All[part];
+        // Each edge is rounded by itself, so that neighbours meet without a gap.
+        int left = spot.Work.Left + (int)MathF.Round(spot.Work.Width * zone.Left);
+        int right = spot.Work.Left + (int)MathF.Round(spot.Work.Width * zone.Right);
+        int top = spot.Work.Top + (int)MathF.Round(spot.Work.Height * zone.Top);
+        int bottom = spot.Work.Top + (int)MathF.Round(spot.Work.Height * zone.Bottom);
         Win.SetWindowPos(
             hwnd,
             0,
             left - (seen.Left - whole.Left),
-            spot.Work.Top - (seen.Top - whole.Top),
-            half + (whole.Width - seen.Width),
-            spot.Work.Height + (whole.Height - seen.Height),
+            top - (seen.Top - whole.Top),
+            right - left + (whole.Width - seen.Width),
+            bottom - top + (whole.Height - seen.Height),
             Win.SwpNoZOrder);
         ForceForeground(hwnd);
     }

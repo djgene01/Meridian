@@ -27,13 +27,17 @@ public sealed class DockItem
     public List<TaskWindow> Windows { get; } = [];
 }
 
-public sealed record Notice(long Id, string Title, string Text, DateTime At);
+public sealed record Notice(long Id, string Title, string Text, DateTime At)
+{
+    /// <summary>Waits a minute rather than some seconds: it was asked for.</summary>
+    public bool Stays { get; init; }
+}
 
 /// <summary>What the shell knows and does. Its state belongs to the app thread; the readings come from a thread of
 /// their own and are handed over by <see cref="OnUi"/>.</summary>
 public sealed partial class Shell
 {
-    private readonly ConcurrentQueue<Action> _handed = new();
+    private readonly ConcurrentQueue<(Action Act, bool Desks)> _handed = new();
     private readonly BlockingCollection<Action> _work = [];
     private readonly Dictionary<string, long> _ids = [];
     private readonly Dictionary<string, ImageSource?> _windowIcons = [];
@@ -54,9 +58,22 @@ public sealed partial class Shell
     /// <summary>Set for a run with no desktop, as a test's: everything is read, nothing is done to the computer.</summary>
     public static bool IsDry { get; set; }
 
-    public Shell() => Current = this;
+    public Shell()
+    {
+        Current = this;
+        Widget.Readings = () => SystemReadings;
+        // Before the first window: the theme says how high the bar is.
+        if (ReadsOwn)
+        {
+            Skins.TakeOwn(OwnThemes.Read());
+        }
 
-    public Settings Settings { get; } = IsDry ? new Settings() : Settings.Load();
+        Skin = Skins.Of(Settings.Theme);
+    }
+
+    public Settings Settings { get; } = IsDry
+        ? new Settings { Theme = Environment.GetEnvironmentVariable("MERIDIAN_THEME") ?? "meridian" }
+        : Settings.Load();
 
     public AppIndex Apps { get; } = new();
 
@@ -107,20 +124,24 @@ public sealed partial class Shell
 
     public IReadOnlyList<FoundFile> Recent { get; private set; } = [];
 
-    /// <summary>Runs something on the app thread, then shows what changed. Safe from any thread.</summary>
-    public void OnUi(Action act)
+    /// <summary>Runs something on the app thread, then shows what changed. Safe from any thread. The desktops are large,
+    /// so what they don't show, as a reading of every second, leaves them out.</summary>
+    public void OnUi(Action act, bool desks = true)
     {
-        _handed.Enqueue(act);
+        _handed.Enqueue((act, desks));
         _anchor?.Post(_anchor.TakeHandedCommand);
     }
 
     public void TakeHanded()
     {
-        while (_handed.TryDequeue(out Action? act))
+        bool any = false, desks = false;
+        while (_handed.TryDequeue(out (Action Act, bool Desks) handed))
         {
+            any = true;
+            desks |= handed.Desks;
             try
             {
-                act();
+                handed.Act();
             }
             catch (Exception error)
             {
@@ -128,7 +149,10 @@ public sealed partial class Shell
             }
         }
 
-        Refresh();
+        if (any)
+        {
+            Refresh(desks);
+        }
     }
 
     /// <summary>Queues work for the services' thread.</summary>
@@ -155,6 +179,7 @@ public sealed partial class Shell
     public void Start()
     {
         CpuPast.SetRange(0, 1);
+        OpenOwn();
         if (IsSample)
         {
             IsDarkMode = true;
@@ -192,6 +217,8 @@ public sealed partial class Shell
 
         _stopping = true;
         _watch?.Stop();
+        _deskWatch?.Dispose();
+        CloseOwn();
         Work(static () => { });
         _services?.Join(1500);
         if (!IsDry)
@@ -216,20 +243,27 @@ public sealed partial class Shell
                 AudioState read = _audio.Read(near, last);
                 if (read != last)
                 {
-                    OnUi(() => Sound = read);
+                    OnUi(() => Sound = read, desks: false);
                 }
             });
             Every(ref load, 1, "Load", () =>
             {
+                if (DateTime.UtcNow.Ticks >= Interlocked.Read(ref _nextRing))
+                {
+                    OnUi(Ring);
+                }
+
+                TurnWallpaper();
+
                 Vitals.Sample sample = _vitals.Read();
-                OnUi(() => TakeLoad(sample));
+                OnUi(() => TakeLoad(sample), desks: false);
             });
             Every(ref network, 4, "Network", () =>
             {
                 NetworkState read = Machine.ReadNetwork();
                 if (read != Network)
                 {
-                    OnUi(() => Network = read);
+                    OnUi(() => Network = read, desks: false);
                 }
             });
             Every(ref battery, 10, "Battery", () =>
@@ -237,7 +271,7 @@ public sealed partial class Shell
                 BatteryState read = Machine.ReadBattery();
                 if (read != Battery)
                 {
-                    OnUi(() => Battery = read);
+                    OnUi(() => Battery = read, desks: false);
                 }
             });
             Every(ref media, near ? 1 : 2, "Media", () =>
@@ -245,7 +279,7 @@ public sealed partial class Shell
                 MediaState? read = _media.Read().GetAwaiter().GetResult();
                 if (read != Playing)
                 {
-                    OnUi(() => Playing = read);
+                    OnUi(() => Playing = read, desks: false);
                 }
             });
             Every(ref windows, 2, "Windows", () =>
@@ -254,7 +288,7 @@ public sealed partial class Shell
                 DesktopList read = Desktops.Read();
                 if (read.Current != DesktopRow.Current || !read.Names.SequenceEqual(DesktopRow.Names))
                 {
-                    OnUi(() => DesktopRow = read);
+                    OnUi(() => DesktopRow = read, desks: false);
                 }
 
                 if (!IsDry && !_stopping)
@@ -343,7 +377,7 @@ public sealed partial class Shell
         {
             List<ProcessLoad> read = _vitals.ReadProcesses(6);
             List<DriveUse> drives = Vitals.ReadDrives();
-            OnUi(() => (Busiest, Drives) = (read, drives));
+            OnUi(() => (Busiest, Drives) = (read, drives), desks: false);
         }
         finally
         {
@@ -359,7 +393,7 @@ public sealed partial class Shell
         }
 
         List<FoundFile> recent = Finder.ReadRecent(8);
-        OnUi(() => Recent = recent);
+        OnUi(() => Recent = recent, desks: false);
     }
 
     /// <summary>A window came, went or changed. From any thread, as often as it happens.</summary>
@@ -756,7 +790,7 @@ public sealed partial class Shell
         {
             bool done = await Machine.SetRadio(kind, on);
             RadioStates read = await Machine.ReadRadios();
-            OnUi(() => Radios = read);
+            OnUi(() => Radios = read, desks: false);
             if (!done)
             {
                 Notify(wifi ? "Wi-Fi didn't change" : "Bluetooth didn't change", "Windows refused. Check that apps may control radios, in Settings under Privacy.");
@@ -773,6 +807,32 @@ public sealed partial class Shell
         if (!IsDry)
         {
             _ = Desktops.Go(from, desktop);
+        }
+    }
+
+    public void ShowDesktop()
+    {
+        ClosePanel(givesBack: false);
+        if (IsDry)
+        {
+            return;
+        }
+
+        if (_desks.Count > 0)
+        {
+            PutAway();
+        }
+        else
+        {
+            Desktops.ShowDesktop();
+        }
+    }
+
+    public void CloseDesktop()
+    {
+        if (!IsDry && DesktopRow.Names.Count > 1)
+        {
+            Desktops.CloseCurrent();
         }
     }
 
@@ -810,10 +870,50 @@ public sealed partial class Shell
         }
     }
 
-    /// <summary>Tells the person something the shell did or couldn't do. Safe from any thread.</summary>
-    public void Notify(string title, string text) => OnUi(() =>
+    // ---- Timers ---------------------------------------------------------------------------------------------------
+
+    /// <summary>The timers that run, the next to end first. On the window thread.</summary>
+    public List<Countdown> Countdowns { get; } = [];
+
+    private long _nextCountdown = 1, _nextRing = long.MaxValue;
+
+    public void StartTimer(TimeSpan length, string name)
     {
-        var notice = new Notice(_nextNotice++, title, text, DateTime.Now);
+        Countdowns.Add(new Countdown(_nextCountdown++, name, length, DateTime.UtcNow + length));
+        Countdowns.Sort((a, b) => a.EndsUtc.CompareTo(b.EndsUtc));
+        TimersChanged();
+    }
+
+    public void StopTimer(long id)
+    {
+        Countdowns.RemoveAll(timer => timer.Id == id);
+        TimersChanged();
+    }
+
+    private void TimersChanged()
+    {
+        Interlocked.Exchange(ref _nextRing, Countdowns.Count > 0 ? Countdowns[0].EndsUtc.Ticks : long.MaxValue);
+        Refresh();
+    }
+
+    private void Ring()
+    {
+        DateTime now = DateTime.UtcNow;
+        while (Countdowns.Count > 0 && Countdowns[0].EndsUtc <= now)
+        {
+            Countdown timer = Countdowns[0];
+            Countdowns.RemoveAt(0);
+            Notify(timer.Name.Length > 0 ? timer.Name : "Time is up", $"Your timer of {Countdown.Say(timer.Length)} has ended.", stays: true);
+            Do(Machine.PlayAlarm);
+        }
+
+        TimersChanged();
+    }
+
+    /// <summary>Tells the person something the shell did or couldn't do. Safe from any thread.</summary>
+    public void Notify(string title, string text, bool stays = false) => OnUi(() =>
+    {
+        var notice = new Notice(_nextNotice++, title, text, DateTime.Now) { Stays = stays };
         Notices.Insert(0, notice);
         if (Notices.Count > 20)
         {
@@ -835,12 +935,12 @@ public sealed partial class Shell
         Pool("Brightness", () =>
         {
             float? read = Machine.ReadBrightness();
-            OnUi(() => Brightness = read);
+            OnUi(() => Brightness = read, desks: false);
         });
         Task.Run(async () =>
         {
             RadioStates read = await Machine.ReadRadios();
-            OnUi(() => Radios = read);
+            OnUi(() => Radios = read, desks: false);
         });
     }
 }

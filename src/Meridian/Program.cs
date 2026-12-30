@@ -21,6 +21,13 @@ if (args is ["--guard", var watched])
     return 0;
 }
 
+// An agent on this computer speaks to this process, which speaks to the shell where it has to.
+if (args is ["--mcp"])
+{
+    AgentServer.Run();
+    return 0;
+}
+
 Shell.IsDry = Array.Exists(args, a => a is "--headless");
 // Before the first look at the screens: they are told in pixels of this process's own kind.
 Win.SetProcessDpiAwarenessContext(-4);
