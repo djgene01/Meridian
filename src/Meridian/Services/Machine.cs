@@ -250,22 +250,22 @@ public static unsafe partial class Machine
     }
 
     /// <summary>Whether this copy opens at sign-in; another copy, such as an earlier version, does not count.</summary>
-    public static bool StartsWithWindows()
+    public static bool StartsWithWindows(string name = "Meridian")
     {
         using RegistryKey? key = Registry.CurrentUser.OpenSubKey(RunKey);
-        return key?.GetValue("Meridian") is string path && path.Trim('"').Equals(Environment.ProcessPath, StringComparison.OrdinalIgnoreCase);
+        return key?.GetValue(name) is string path && path.Trim('"').Equals(Environment.ProcessPath, StringComparison.OrdinalIgnoreCase);
     }
 
-    public static void SetStartsWithWindows(bool on)
+    public static void SetStartsWithWindows(bool on, string name = "Meridian")
     {
         using RegistryKey key = Registry.CurrentUser.CreateSubKey(RunKey);
         if (on)
         {
-            key.SetValue("Meridian", $"\"{Environment.ProcessPath}\"");
+            key.SetValue(name, $"\"{Environment.ProcessPath}\"");
         }
         else
         {
-            key.DeleteValue("Meridian", throwOnMissingValue: false);
+            key.DeleteValue(name, throwOnMissingValue: false);
         }
     }
 

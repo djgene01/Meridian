@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using CushtyUI.Diagnostics;
 using Meridian.Ui;
 
 namespace Meridian.Services;
@@ -25,9 +26,13 @@ public static class AgentTools
         new("get_theme", "Read a theme", "A theme as JSON. To change one, read it, change it and pass all of it to save_theme. One that Meridian comes with can be the start of a new theme under another id.", true,
             Schema(("id", String("The theme's id, from list_themes."), true)), static a => Say(OwnThemes.Write(ThemeOf(Word(a, "id"))))),
         new("preview_theme", "Try a theme", "A picture of the shell in a theme, without saving it: desktop, bar and launcher with example content. Takes a few seconds.", true,
-            Schema(("theme", ThemeSchema(), true)), static a => ShowTheme(ThemeIn(a), "Not saved.")),
+            Schema(("theme", ThemeSchema(), true), ("startPicture", String(PictureAbout), false)), static a =>
+            {
+                ThemeFile theme = ThemeIn(a);
+                return ShowTheme(theme, "Not saved.", PictureIn(a, theme));
+            }),
         new("save_theme", "Save a theme", "Saves a new theme, or replaces the one of yours with the same id, and returns a picture of it. With use true the shell changes to it at once; do that when the person asked for the theme for themselves.", false,
-            Schema(("theme", ThemeSchema(), true), ("use", Bool("Whether to change the shell to it now."), false)), SaveTheme),
+            Schema(("theme", ThemeSchema(), true), ("use", Bool("Whether to change the shell to it now."), false), ("startPicture", String(PictureAbout), false)), SaveTheme),
         new("use_theme", "Use a theme", "Changes the running shell to a theme.", false, Schema(("id", String("The theme's id, from list_themes."), true)), static a => Say(Use(Word(a, "id")))),
         new("remove_theme", "Remove a theme", "Takes away a theme that was added. Its file is kept in a folder named removed. Only when the person asks for it.", false,
             Schema(("id", String("The theme's id, from list_themes."), true)), RemoveTheme),
@@ -127,7 +132,47 @@ public static class AgentTools
         return theme;
     }
 
-    private static JsonObject ShowTheme(ThemeFile theme, string first)
+    private const string PictureAbout = "A PNG for the start button as base64: at most 1 MB and 1024 by 1024. One picture, or with startButton.frames 3 a strip of rest, hover and pressed from top to bottom.";
+
+    // Checked and written anew, so that only a picture ever reaches the folder; the theme is told its name.
+    private static byte[]? PictureIn(JsonObject arguments, ThemeFile theme)
+    {
+        if (arguments["startPicture"] == null)
+        {
+            return null;
+        }
+
+        string text = Word(arguments, "startPicture");
+        if (text.StartsWith("data:image/png;base64,", StringComparison.Ordinal))
+        {
+            text = text[22..];
+        }
+
+        byte[] bytes;
+        try
+        {
+            bytes = text.Length <= 1_400_000 ? Convert.FromBase64String(text) : throw new FileProblemException("The button's picture is over 1 MB.");
+        }
+        catch (FormatException)
+        {
+            throw new FileProblemException("\"startPicture\" isn't base64.");
+        }
+
+        ThemeStartButton button = theme.StartButton ??= new();
+        RgbaImage image = StartButton.Decode(bytes, button.Frames ?? 1);
+        using var made = new MemoryStream();
+        Png.Write(image, made);
+        if (made.Length > 1_048_576)
+        {
+            throw new FileProblemException("The button's picture is over 1 MB.");
+        }
+
+        button.Picture = theme.Id + "-start.png";
+        OwnThemes.Make(theme, out _);
+        return made.ToArray();
+    }
+
+    private static JsonObject ShowTheme(ThemeFile theme, string first, byte[]? button = null)
     {
         OwnThemes.Make(theme, out List<string> notes);
         var said = new StringBuilder(first);
@@ -136,7 +181,12 @@ public static class AgentTools
             said.Append("\n- ").Append(note);
         }
 
-        byte[]? picture = AgentPictures.OfTheme(theme);
+        if (button == null && theme.StartButton?.Picture is { } name && !File.Exists(Path.Combine(OwnThemes.Folder, name)))
+        {
+            said.Append("\n- There is no picture named ").Append(name).Append(" yet, so the drawn button shows. Pass it as startPicture.");
+        }
+
+        byte[]? picture = AgentPictures.OfTheme(theme, button);
         return Say(said + (picture == null ? "\nNo picture could be made." : "\nThe picture shows the shell in this theme; its files and windows are examples."), picture);
     }
 
@@ -154,8 +204,18 @@ public static class AgentTools
         }
 
         bool uses = Flag(arguments, "use");
+        byte[]? button = PictureIn(arguments, theme);
+        if (button != null)
+        {
+            // Before the theme, so whoever watches the folder finds it there.
+            Directory.CreateDirectory(OwnThemes.Folder);
+            string file = Path.Combine(OwnThemes.Folder, theme.StartButton!.Picture!);
+            File.WriteAllBytes(file + ".new", button);
+            File.Move(file + ".new", file, overwrite: true);
+        }
+
         OwnThemes.Save(theme);
-        return ShowTheme(theme, $"Saved as \"{theme.Id}\". " + (uses ? Use(theme.Id) : "It is in Meridian's settings under Theme; use_theme changes to it."));
+        return ShowTheme(theme, $"Saved as \"{theme.Id}\". " + (uses ? Use(theme.Id) : "It is in Meridian's settings under Theme; use_theme changes to it."), button);
     }
 
     private static string Use(string id)
@@ -183,6 +243,14 @@ public static class AgentTools
         }
 
         OwnThemes.PutAside(OwnThemes.FileOf(id));
+
+        // Its own picture goes with it, unless another theme shows the same one.
+        string picture = Path.Combine(OwnThemes.Folder, id + "-start.png");
+        if (File.Exists(picture) && !Directory.EnumerateFiles(OwnThemes.Folder, "*.json").Any(file => File.ReadAllText(file).Contains($"\"{id}-start.png\"", StringComparison.Ordinal)))
+        {
+            OwnThemes.PutAside(picture);
+        }
+
         return Say($"\"{id}\" is removed.");
     }
 
@@ -357,19 +425,70 @@ public static class AgentTools
             ("font", String("A font that is on this computer, such as \"Segoe UI\"."), false),
             ("figureFont", String("The font of the clock and other figures."), false),
             ("corners", Kind("integer", "Roundness of corners, 0 to 12."), false),
-            ("frameWidth", Kind("integer", "Lines round panels, 1 to 3."), false),
+            ("frameWidth", Kind("integer", "Lines round panels, 1 to 4."), false),
             ("chiselled", Bool("Raised and sunken edges, as in the nineties."), false),
             ("floatingBar", Bool("The bar stands free of the screen's edges."), false),
             ("barHeight", Kind("integer", "40 to 64."), false),
             ("appsInMiddle", Bool("Apps in the middle of the bar."), false),
             ("namesWindows", Bool("Window names beside their icons in the bar."), false),
             ("startLabel", String("A word on the start button, at most 12 letters."), false),
+            ("startMenu", OneOf("How the menu behind the start button is laid out.", OwnThemes.Menus), false),
+            ("startButton", StartButtonSchema(), false),
             ("icons", OneOf("How icons are drawn.", "original", "tinted", "black-and-white"), false),
-            ("drawing", OneOf("The theme's own wallpaper.", "plain", "globe", "map", "hills", "ridges"), false),
+            ("drawing", OneOf("The theme's own wallpaper.", "plain", "globe", "map", "hills", "ridges", "lattice", "lights", "planes"), false),
+            ("from", String("A theme Meridian comes with, to start from."), false),
+            ("parts", Kind("object", "Parts painted their own way: " + string.Join(", ", PartLook.Names) + ". Each {fill, angle, edge, top, bottom, left, right, thickness, radius, text, shadow}."), false),
+            ("titleHeight", Kind("integer", "20 to 36."), false),
+            ("titleFont", String("The font of title bars."), false),
+            ("barFont", String("The font of the bar."), false),
+            ("menuFont", String("The font of the start menu."), false),
+            ("bodyFont", String("The font of the words inside windows."), false),
+            ("separators", String("How menu separators are drawn: line, etched or fade."), false),
+            ("shadow", String("The shadow under cards and popups: none, soft or hard. Leave out for the usual one."), false),
+            ("shadowLabels", Kind("boolean", "Desktop names in white on a soft shadow, with a plate only when chosen."), false),
+            ("scrollbarWidth", Kind("integer", "The scrollbar at rest, 6 to 16 pixels."), false),
+            ("clockLines", Kind("integer", "1, or 2 for the date under the time."), false),
+            ("progressSegments", Kind("integer", "Blocks in a progress bar, 0 to 40; 0 is smooth."), false),
+            ("frameColor", String("#rrggbb. The frame round windows."), false),
+            ("scrollbar", String("#rrggbb. The scrollbar's handle."), false),
+            ("compact", Bool("Smaller text and quicker changes, as older systems had."), false),
         ]);
         JsonObject theme = Schema([.. fields]);
         theme["description"] = "The whole theme, as meridian_guide describes it.";
         return theme;
+    }
+
+    private static JsonObject StartButtonSchema()
+    {
+        static JsonObject Look(string about)
+        {
+            JsonObject fill = Kind("array", "1 to 6 colours from top to bottom, #rrggbb.");
+            fill["items"] = new JsonObject { ["type"] = "string" };
+            JsonObject look = Schema(("fill", fill, true), ("text", String("#rrggbb"), false), ("edge", String("A line round it, #rrggbb."), false));
+            look["description"] = about;
+            return look;
+        }
+
+        JsonObject button = Schema(
+            ("label", String("At most 24 letters."), false),
+            ("font", String("A font that is on this computer."), false),
+            ("bold", Bool("Bold words; true when left out."), false),
+            ("italic", Bool("Leaning words."), false),
+            ("textSize", Kind("integer", "10 to 24."), false),
+            ("textShadow", String("#rrggbb"), false),
+            ("icon", OneOf("A mark beside the word.", OwnThemes.StartIcons), false),
+            ("iconSize", Kind("integer", "12 to 40."), false),
+            ("iconColor", String("#rrggbb"), false),
+            ("shape", OneOf("outer-round is flush with the bar's corner and as high as the bar.", OwnThemes.Shapes), false),
+            ("width", Kind("integer", "24 to 240."), false),
+            ("height", Kind("integer", "24 to 64; never higher than the bar."), false),
+            ("rest", Look("As it stands."), false),
+            ("hover", Look("Under the pointer."), false),
+            ("open", Look("While the menu is open."), false),
+            ("picture", String("A PNG's name in the themes folder, shown instead of the drawn button; startPicture sets it."), false),
+            ("frames", Kind("integer", "1, or 3 for a strip of rest, hover and pressed."), false));
+        button["description"] = "The start button, as meridian_guide describes it.";
+        return button;
     }
 
     private static JsonObject WidgetSchema()

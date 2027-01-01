@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <!-- Per person, no administrator: %LOCALAPPDATA%\Programs\Meridian. The settings in %LOCALAPPDATA%\Meridian are
+       not the installer's, and stay through upgrades and removal. The UpgradeCode never changes. -->
+  <Package Name="Meridian" Manufacturer="Meridian contributors" Version="$(ProductVersion)" Scope="perUser"
+           UpgradeCode="7C1D4E9A-5B2F-4A83-9E6D-2F0B8C3A71D5" Compressed="yes" InstallerVersion="500">
+    <SummaryInformation Description="Meridian $(ProductVersion)" Manufacturer="Meridian contributors" />
+    <MajorUpgrade AllowSameVersionUpgrades="yes"
+                  DowngradeErrorMessage="A newer version of Meridian is already installed. To go back to version [ProductVersion], uninstall the newer one first, then run this again." />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <!-- The pages are in Interface.wxs; their pictures and licence are made by build.ps1. -->
+    <UIRef Id="MeridianInterface" />
+    <WixVariable Id="WixUIDialogBmp" Value="$(Gen)dialog.bmp" />
+    <WixVariable Id="WixUIBannerBmp" Value="$(Gen)banner.bmp" />
+    <WixVariable Id="WixUILicenseRtf" Value="$(Gen)license.rtf" />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALCHECKBOXTEXT" Value="Start Meridian now (it takes the taskbar's place)" />
+
+    <Icon Id="Meridian.ico" SourceFile="$(Icon)" />
+    <Property Id="ARPPRODUCTICON" Value="Meridian.ico" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/djgene01/Meridian" />
+    <Property Id="ARPHELPLINK" Value="https://github.com/djgene01/Meridian/issues" />
+    <Property Id="ARPURLUPDATEINFO" Value="https://github.com/djgene01/Meridian/releases" />
+    <Property Id="ARPNOMODIFY" Value="1" />
+    <SetProperty Id="ARPINSTALLLOCATION" Value="[INSTALLFOLDER]" After="CostFinalize" Sequence="execute" />
+
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="ProgramsFolder" Name="Programs">
+        <Directory Id="INSTALLFOLDER" Name="Meridian" />
+      </Directory>
+    </StandardDirectory>
+
+    <Feature Id="Main" Title="Meridian" AllowAbsent="no">
+      <ComponentGroupRef Id="Files" />
+      <ComponentRef Id="StartMenu" />
+    </Feature>
+
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Component Id="StartMenu" Guid="B4E2A6C1-93D7-4F0E-8A25-6C9D1E47B380">
+        <Shortcut Id="StartMenuShortcut" Name="Meridian" Description="A desktop shell for Windows 11"
+                  Target="[INSTALLFOLDER]Meridian.exe" WorkingDirectory="INSTALLFOLDER" Icon="Meridian.ico" />
+        <RegistryValue Root="HKCU" Key="Software\Meridian\Installer" Name="Shortcut" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+    </StandardDirectory>
+
+    <!-- The installed copy is asked to close itself (see Services\Leaving.cs): it ends only what runs from its own
+         file, and the shell gives the taskbar back on its way out. Before InstallValidate, so nothing is in use. -->
+    <CustomAction Id="CloseInstalled" Directory="INSTALLFOLDER" ExeCommand="&quot;[INSTALLFOLDER]Meridian.exe&quot; --quit"
+                  Execute="immediate" Return="ignore" />
+    <!-- On removal only: the same, and the sign-in entry goes if it opens this copy. -->
+    <CustomAction Id="LeaveSignIn" Directory="INSTALLFOLDER" ExeCommand="&quot;[INSTALLFOLDER]Meridian.exe&quot; --quit --uninstall"
+                  Execute="deferred" Return="ignore" />
+    <!-- Only from the last page's box, which starts unticked. -->
+    <CustomAction Id="StartMeridian" FileRef="MeridianExe" ExeCommand="" Return="asyncNoWait" />
+
+    <InstallExecuteSequence>
+      <Custom Action="CloseInstalled" Before="InstallValidate" Condition="Installed OR WIX_UPGRADE_DETECTED" />
+      <Custom Action="LeaveSignIn" Before="RemoveFiles" Condition="REMOVE=&quot;ALL&quot; AND NOT UPGRADINGPRODUCTCODE" />
+    </InstallExecuteSequence>
+  </Package>
+</Wix>

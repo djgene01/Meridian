@@ -188,20 +188,34 @@ public sealed partial class DeskApp(Shell shell, MonitorSpot spot) : WidgetsApp
             (string first, string second) = InLines(item.Name, grid.Wide - 10, skin.Advance * 0.9f * text);
             using (Column().ItemsCenter().MaxWidth(grid.Wide - 2).Border(1, isAt ? ink : ColorF.Transparent).Decorative())
             {
-                Line(first, plate, ink, text);
+                Line(first, plate, ink, text, lit);
                 if (second.Length > 0)
                 {
-                    Line(second, plate, ink, text);
+                    Line(second, plate, ink, text, lit);
                 }
             }
         }
     }
 
-    private void Line(string words, ColorF plate, ColorF ink, float text)
+    private void Line(string words, ColorF plate, ColorF ink, float text, bool lit)
     {
-        using (Row().Height(LineHigh * text).PadX(4).ItemsCenter().Fill(plate).KeepSize())
+        bool shadowed = Skin.ShadowLabels;
+        using (Row().Height(LineHigh * text).PadX(4).ItemsCenter().Fill(shadowed && !lit ? ColorF.Transparent : plate).KeepSize())
         {
-            Text(words).Small().TextColor(ink).Ellipsis();
+            // On its plate a chosen name needs no shadow, and a dark one there couldn't be read.
+            if (!shadowed || lit)
+            {
+                Text(words).Small().TextColor(ink).Ellipsis();
+                return;
+            }
+
+            // One dark copy a pixel low and right, dimmed as the start button's is. A blurred plate behind each line
+            // smudged, and left stripes between two lines.
+            using (Column().MinWidth(0))
+            {
+                Text(words, id: 1).Small().TextColor(ColorF.Black).Ellipsis().Absolute(1, 1).FillWidth().Disabled().Decorative();
+                Text(words, id: 2).Small().TextColor(ColorF.White).Ellipsis();
+            }
         }
     }
 

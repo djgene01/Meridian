@@ -15,6 +15,9 @@ public enum PanelKind
     Tray,
     Menu,
     Overview,
+    Pins,
+    Music,
+    Run,
 }
 
 public sealed partial class Shell
@@ -63,7 +66,7 @@ public sealed partial class Shell
         Height = (int)Skin.BarHeight,
     };
 
-    private static int BarTop(MonitorSpot spot) => spot.Bounds.Bottom - (int)((Skin.BarHeight + Skin.Under) * spot.Scale);
+    public static int BarTop(MonitorSpot spot) => spot.Bounds.Bottom - (int)((Skin.BarHeight + Skin.Under) * spot.Scale);
 
     public void AnchorStarted(UiContext ui)
     {
@@ -104,6 +107,11 @@ public sealed partial class Shell
 
         if (surface == _panel)
         {
+            if (_panel.Kind == PanelKind.Load)
+            {
+                DropSummary();
+            }
+
             _panel = null;
         }
 
@@ -173,15 +181,19 @@ public sealed partial class Shell
 
     private void OpenOtherBars()
     {
-        if (!Settings.BarOnEveryScreen || IsDry)
+        // A run off screen has one bar, unless every screen is asked for.
+        if (!Settings.BarOnEveryScreen || (IsDry && Environment.GetEnvironmentVariable("MERIDIAN_SCREENS") == null))
         {
             return;
         }
 
         // A screen with no strip kept free has nowhere for a bar that isn't over somebody's window.
-        foreach (MonitorSpot spot in Monitors.All().Where(m => !m.IsPrimary && m.BottomStrip > 0))
+        // A test tells the bars apart by their titles.
+        int bar = 1;
+        foreach (MonitorSpot spot in Monitors.All().Where(m => !m.IsPrimary && (m.BottomStrip > 0 || IsDry)))
         {
-            _ui!.OpenWindow(new BarApp(this, spot), BarOptions(spot));
+            WindowOptions options = BarOptions(spot);
+            _ui!.OpenWindow(new BarApp(this, spot), IsDry ? options with { Title = $"Meridian {++bar}" } : options);
         }
     }
 
@@ -250,6 +262,19 @@ public sealed partial class Shell
 
     // ---- Panels ---------------------------------------------------------------------------------------------------
 
+    /// <summary>When the start menu was last asked for, off screen only: the time to its first picture is read from it.</summary>
+    public long MenuAsked { get; private set; }
+
+    /// <summary>Notes how long the menu took to be painted the first time, for a test that chose its folder.</summary>
+    public void NoteMenuShown(object style)
+    {
+        if (MenuAsked != 0)
+        {
+            NoteDry($"shown {style} {System.Diagnostics.Stopwatch.GetElapsedTime(MenuAsked).TotalMilliseconds:0} ms", "times.txt");
+            MenuAsked = 0;
+        }
+    }
+
     public bool IsOpen(PanelKind kind, MonitorSpot spot) => _panel?.Kind == kind && _panel.Spot.Handle == spot.Handle;
 
     public void Toggle(PanelKind kind, MonitorSpot spot, float centre = 0)
@@ -260,17 +285,28 @@ public sealed partial class Shell
             return;
         }
 
+        if (IsDry && kind == PanelKind.Launcher)
+        {
+            MenuAsked = System.Diagnostics.Stopwatch.GetTimestamp();
+        }
+
         PanelApp panel = kind switch
         {
             PanelKind.Launcher => new LauncherApp(this),
+            PanelKind.Run => new RunApp(this),
             PanelKind.Quick => new QuickApp(this),
             PanelKind.Day => new DayApp(this),
             PanelKind.Load => new LoadApp(this),
             PanelKind.Overview => new OverviewApp(this),
+            PanelKind.Pins => new PinsApp(this) { Centre = centre },
+            PanelKind.Music => new MusicApp(this) { Centre = centre },
             _ => new TrayApp(this),
         };
         Open(panel, spot, centre);
     }
+
+    /// <summary>The Load panel, opened at its summary.</summary>
+    public void ShowSummary(MonitorSpot spot) => Open(new LoadApp(this) { ShowsSummary = true }, spot, 0);
 
     public void OpenMenu(DockItem item, MonitorSpot spot, float centre) => Open(new MenuApp(this, item), spot, centre);
 
@@ -298,12 +334,16 @@ public sealed partial class Shell
         {
             Pool("Processes", ReadProcesses);
         }
+        else if (panel.Kind == PanelKind.Music)
+        {
+            ScanMusic();
+        }
 
         _ui.OpenWindow(panel, panel.Kind == PanelKind.Overview
             ? OverviewApp.Options(spot)
             : panel.OpensAt is { } at
-            ? AtPoint(spot, at, panel.Width, panel.Height + SkinnedApp.FrameRoom(Skin), panel.Name)
-            : OverBar(spot, panel.Side, centre, panel.Width, panel.Height + SkinnedApp.FrameRoom(Skin), panel.Name));
+            ? AtPoint(spot, at, panel.Width, panel.Height + panel.Room(Skin), panel.Name)
+            : OverBar(spot, panel.Side, centre, panel.Width, panel.Height + panel.Room(Skin), panel.Name));
         Refresh();
     }
 
@@ -325,7 +365,8 @@ public sealed partial class Shell
             TopMost = true,
             Resizable = false,
             X = spot.Bounds.Left + (int)(left * spot.Scale),
-            Y = BarTop(spot) - (int)((Margin + height) * spot.Scale),
+            // Rounded up, as the window's own height is: rounded down it lay a pixel over the bar at 125%.
+            Y = BarTop(spot) - (int)MathF.Ceiling((Margin + height) * spot.Scale),
             Width = (int)width,
             Height = (int)height,
         };
@@ -338,14 +379,23 @@ public sealed partial class Shell
             Y = Math.Max(spot.Bounds.Top, Math.Min(at.Y, BarTop(spot) - (int)((Margin + height) * spot.Scale))),
         };
 
+    /// <summary>A window that belongs to the panel that is open, a submenu of it.</summary>
+    public void OpenExtra(App app, WindowOptions options) => _ui?.OpenWindow(app, options);
+
     public void ClosePanel() => ClosePanel(givesBack: true);
 
     private void ClosePanel(bool givesBack)
     {
         PanelApp? panel = _panel;
         _panel = null;
+        if (panel?.Kind == PanelKind.Load)
+        {
+            DropSummary();
+        }
+
         // Before it closes, while this process is still the one that may say who comes next.
-        if (givesBack && !IsDry && panel?.Own.IsOpen == true && Win.GetForegroundWindow() == panel.Own.Native.Window)
+        nint front = givesBack && !IsDry && panel?.Own.IsOpen == true ? Win.GetForegroundWindow() : 0;
+        if (front != 0 && (front == panel!.Own.Native.Window || (panel is LauncherApp menu && menu.HoldsKeys(front))))
         {
             GiveBack();
         }

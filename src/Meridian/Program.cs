@@ -7,6 +7,8 @@ using Meridian.Services;
 // The guard: a second process that waits for the shell to end, however it ends, and gives the taskbar back.
 if (args is ["--guard", var watched])
 {
+    // So that the installer's --quit knows not to end this one.
+    using var mark = new EventWaitHandle(false, EventResetMode.ManualReset, Leaving.GuardMark(Environment.ProcessId));
     try
     {
         using Process shellProcess = Process.GetProcessById(int.Parse(watched, System.Globalization.CultureInfo.InvariantCulture));
@@ -17,8 +19,14 @@ if (args is ["--guard", var watched])
         // It has ended already.
     }
 
-    Taskbar.SetHidden(false);
+    Taskbar.RestoreIfNoShell();
     return 0;
+}
+
+// The installer, before it replaces or removes this copy.
+if (args is ["--quit"] or ["--quit", "--uninstall"])
+{
+    return Leaving.Run(forGood: args.Length == 2);
 }
 
 // An agent on this computer speaks to this process, which speaks to the shell where it has to.
@@ -77,4 +85,5 @@ try
 finally
 {
     shell.Stop();
+    Settings.Discard();
 }

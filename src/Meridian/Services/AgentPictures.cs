@@ -13,12 +13,25 @@ public static partial class AgentPictures
 {
     private const int Wide = 1920, High = 1080;
 
-    public static byte[]? OfTheme(ThemeFile theme) => In(folder =>
+    public static byte[]? OfTheme(ThemeFile theme, byte[]? button = null) => In(folder =>
     {
         // The id may be one Meridian comes with, which a file can't have.
         ThemeFile copy = OwnThemes.Parse(OwnThemes.Write(theme));
         copy.Id = "agent-preview";
         OwnThemes.WriteWhole(Path.Combine(folder, "themes", copy.Id + ".json"), OwnThemes.Write(copy));
+        if (copy.StartButton?.Picture is { } name && StartButton.IsPictureName(name))
+        {
+            string to = Path.Combine(folder, "themes", name), from = Path.Combine(OwnThemes.Folder, name);
+            if (button != null)
+            {
+                File.WriteAllBytes(to, button);
+            }
+            else if (File.Exists(from))
+            {
+                File.Copy(from, to);
+            }
+        }
+
         if (Shoot(folder, copy.Id, "wait 3; window \"Meridian desktop\"; shot desk.png; window \"Meridian\"; shot bar.png; click \"Apps and search\"; wait 1; window \"Apps and search\"; shot start.png") == null)
         {
             return null;

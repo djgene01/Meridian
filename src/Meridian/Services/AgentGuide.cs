@@ -1,3 +1,5 @@
+using Meridian.Ui;
+
 namespace Meridian.Services;
 
 /// <summary>What an agent is told about writing themes and widgets.</summary>
@@ -34,13 +36,23 @@ public static class AgentGuide
 
         {{string.Join("\n", Colours.Select(static colour => $"- {colour.Name}: {colour.About}{(colour.Needed ? " Needed." : "")}"))}}
         - font, figureFont: names of fonts that are on this computer. Leave them out when unsure.
-        - corners (0 to 12), frameWidth (1 to 3), chiselled (raised and sunken edges, as in the nineties)
+        - corners (0 to 12), frameWidth (1 to 4), chiselled (raised and sunken edges, as in the nineties)
         - floatingBar, barHeight (40 to 64), appsInMiddle, namesWindows, startLabel (at most 12 letters)
+        - startMenu, the layout of the menu: meridian (search over every app), classic95, classic98, xp (two columns), seven (two columns, programs open in place) or tiles. A menu the person has chosen in the settings goes before it, and so does a start button.
+        - startButton: label, font, bold, italic, textSize, textShadow, icon (meridian, compass, sun, leaf or none), iconSize, iconColor, shape (square, rounded, outer-round, circle), width, height, and rest, hover and open, each {"fill": [colours from top to bottom], "text", "edge"}. outer-round and circle need rest. Words that can't be read on their fill are changed. Light words on a dark bar, or dark on a light one, look sharpest.
+        - A picture for the start button: pass the PNG as base64 in startPicture beside the theme (not inside it); with startButton.frames 3 it is a strip of rest, hover and pressed.
         - icons: original, tinted (in the accent) or black-and-white
-        - drawing, the theme's own wallpaper: plain, globe, map, hills or ridges
+        - drawing, the theme's own wallpaper: plain, globe, map, hills, ridges, lattice, lights or planes
+        - from: the id of a theme Meridian comes with. What you leave as get_theme wrote it looks as it does there.
+        - titleHeight (20 to 36), titleFont, barFont, menuFont, clockLines (1 or 2), progressSegments (0 to 40), frameColor, scrollbar, compact, bodyFont, separators (line, etched, fade), shadow (none, soft, hard), shadowLabels, scrollbarWidth (6 to 16)
+        - parts: finer painting, each optional. Names: {{string.Join(", ", PartLook.Names)}}. A part is {"fill": [colours from top to bottom, each "#rrggbb" or "#rrggbb 40%"], "angle", "edge" (all round), "top", "bottom", "left", "right", "thickness" (1 to 4), "radius": [all] or [top left, top right, bottom right, bottom left], "text", "shadow"}. button, field and check shape the controls (check.text is the tick), buttonHover gives the edge and thickness under the pointer, closePressed is the close button held down. A part paints over the plain colour, so change or remove the part when you change that colour.
+          Example: "parts": {"bar": {"fill": ["#3a78e0 0%", "#55a0f5 7%", "#1f50be 100%"]}, "title": {"fill": ["#2b92ff", "#0440c4"], "radius": [7,7,0,0], "text": "#ffffff", "shadow": "#0a246a"} }
 
         Example:
         {"id":"rooibos","name":"Rooibos","about":"Warm paper and red bush","background":"#f4ebe0","text":"#3b2118","accent":"#a63d1f","bar":"#3b2118","corners":4,"drawing":"ridges"}
+
+        With a menu and a button of its own:
+        {"id":"harbour","name":"Harbour","background":"#e9eef2","text":"#14283a","accent":"#1c5d8f","bar":"#14283a","startMenu":"xp","startButton":{"label":"Start","icon":"compass","shape":"outer-round","rest":{"fill":["#2b6f9f","#17476b"],"text":"#ffffff"},"hover":{"fill":["#2f75a6","#1d5680"],"text":"#ffffff"},"open":{"fill":["#0f324d","#17476b"],"text":"#ffffff"} } }
 
         How to work
         1. To change a theme, get_theme, change what was asked and leave the rest. To begin from one that Meridian comes with, get_theme it and give it a new id and name.

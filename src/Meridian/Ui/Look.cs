@@ -90,7 +90,7 @@ public static class Look
     {
         if (skin.Panels is { } panels)
         {
-            return (panels with { AppColors = skin }, (skin.Bar ?? panels) with { AppColors = skin });
+            return (Skin.Dressed(panels, skin) with { AppColors = skin }, Skin.Dressed(skin.Bar ?? panels, skin) with { AppColors = skin });
         }
 
         Theme own = Own(mode, accent, windows);
@@ -184,6 +184,9 @@ public static class Marks
     public static readonly VectorPath Restart = Line("M19.5 12a7.5 7.5 0 1 1-2.6-5.7M17.5 2v5h-5");
     public static readonly VectorPath Sliders = Line("M3 7h10M18 7h3M3 17h4M12 17h9M13 4.5h5v5h-5zM7 14.5h5v5H7z");
     public static readonly VectorPath Pin = Line("M8 3h8M9.5 3v6L6 13h12l-3.5-4V3M12 13v8");
+    public static readonly VectorPath Drawer = Line("M3 4h18v16H3zM3 12h18M10 8h4M10 16h4");
+    /// <summary>Toward the start of the bar, where the drawer's button will stand.</summary>
+    public static readonly VectorPath Tuck = Line("M17 6l-6 6 6 6M7 5v14");
     public static readonly VectorPath Shield = Line("M12 3l8 3v6c0 4.5-3.3 7.6-8 9-4.700-1.400-8-4.500-8-9V6z");
     public static readonly VectorPath Bell = Line("M6 17v-7a6 6 0 0 1 12 0v7M3.500 17h17M10 20.500h4");
 
@@ -192,6 +195,10 @@ public static class Marks
     public static readonly VectorPath Next = Solid("M5 5v14l10-7zM16.500 5h2.500v14h-2.500z");
     public static readonly VectorPath Previous = Solid("M19 5v14L9 12zM5 5h2.500v14H5z");
 
+    public static readonly VectorPath Note = Line("M9 18V5l11-2v13M9 9l11-2M6 15.500a2.500 2.500 0 1 1 0 5 2.500 2.500 0 0 1 0-5zM17 13.500a2.500 2.500 0 1 1 0 5 2.500 2.500 0 0 1 0-5z");
+    public static readonly VectorPath Shuffle = Line("M3 7h4l10 10h4M3 17h4L17 7h4M18 4l3 3-3 3M18 14l3 3-3 3");
+    public static readonly VectorPath Repeat = Line("M4 12V9a2 2 0 0 1 2-2h13M16 4l3 3-3 3M20 12v3a2 2 0 0 1-2 2H5M8 14l-3 3 3 3");
+    public static readonly VectorPath RepeatOne = Line("M4 12V9a2 2 0 0 1 2-2h13M16 4l3 3-3 3M20 12v3a2 2 0 0 1-2 2H5M8 14l-3 3 3 3M11 11l1.500-1v5");
     public static readonly VectorPath Folder = Line("M3 5h7l2 3h9v11H3z");
     public static readonly VectorPath Document = Line("M5.500 3h8.500l4.500 4.500V21h-13zM14 3v5h4.500");
     public static readonly VectorPath Sum = Line("M5 3h14v18H5zM8 7h8M8 12h2M14 12h2M8 16.500h2M14 16.500h2");
@@ -204,6 +211,8 @@ public static class Marks
     public static readonly VectorPath Bin = Line("M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15");
     public static readonly VectorPath Desktop = Line("M3 4h18v12H3zM8 20h8M12 16v4");
     public static readonly VectorPath Picture = Line("M3 4h18v16H3zM3 17l6-6 5 5 2.500-2.500L21 18M15.500 7.500h2v2h-2z");
+    public static readonly VectorPath Run = Line("M3 5h18v14H3zM7 9l3 3-3 3M13 15h4");
+    public static readonly VectorPath More = Solid("M5 10.5a1.5 1.5 0 1 0 0 3a1.5 1.5 0 0 0 0-3zM12 10.5a1.5 1.5 0 1 0 0 3a1.5 1.5 0 0 0 0-3zM19 10.5a1.5 1.5 0 1 0 0 3a1.5 1.5 0 0 0 0-3z");
     public static readonly VectorPath Copy = Line("M8 8h12v13H8zM16 8V3H4v13h4");
     public static readonly VectorPath Cut = Line("M7 3l9 13M17 3L8 16M6.500 15.500a2.750 2.750 0 1 1 0 5.500 2.750 2.750 0 0 1 0-5.500zM17.500 15.500a2.750 2.750 0 1 1 0 5.500 2.750 2.750 0 0 1 0-5.500z");
     public static readonly VectorPath Paste = Line("M5 5h14v16H5zM9 7V3h6v4z");

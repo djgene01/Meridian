@@ -58,6 +58,9 @@ public sealed partial class Shell
     /// <summary>Set for a run with no desktop, as a test's: everything is read, nothing is done to the computer.</summary>
     public static bool IsDry { get; set; }
 
+    /// <summary>For pictures taken off screen, where there is no pointer to rest on the start button.</summary>
+    public bool ForcesStartHover { get; } = IsDry && Environment.GetEnvironmentVariable("MERIDIAN_STARTHOVER") == "1";
+
     public Shell()
     {
         Current = this;
@@ -71,8 +74,22 @@ public sealed partial class Shell
         Skin = Skins.Of(Settings.Theme);
     }
 
-    public Settings Settings { get; } = IsDry
-        ? new Settings { Theme = Environment.GetEnvironmentVariable("MERIDIAN_THEME") ?? "meridian" }
+    /// <summary>A test of what is kept across a restart: only off screen, only when asked, and only in a folder the test
+    /// named, which the person's own never is.</summary>
+    // Read each time: IsDry is set after this class is first touched.
+    private static bool KeepsDry => IsDry && Environment.GetEnvironmentVariable("MERIDIAN_KEEP") == "1"
+        && Environment.GetEnvironmentVariable("MERIDIAN_FOLDER") is { Length: > 0 }
+        && !Services.Settings.Folder.StartsWith(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Meridian"), StringComparison.OrdinalIgnoreCase);
+
+    public Settings Settings { get; } = IsDry && !(KeepsDry && File.Exists(Path.Combine(Services.Settings.Folder, "settings.json")))
+        ? new Settings
+        {
+            Theme = Environment.GetEnvironmentVariable("MERIDIAN_THEME") ?? "meridian",
+            StartMenu = Enum.TryParse(Environment.GetEnvironmentVariable("MERIDIAN_STARTMENU"), out Ui.StartStyle menu) ? menu : null,
+            StartButton = Environment.GetEnvironmentVariable("MERIDIAN_STARTBUTTON"),
+            StartLabel = Environment.GetEnvironmentVariable("MERIDIAN_STARTLABEL"),
+            StartPictureStrip = Environment.GetEnvironmentVariable("MERIDIAN_STARTSTRIP") == "1",
+        }
         : Settings.Load();
 
     public AppIndex Apps { get; } = new();
@@ -85,6 +102,19 @@ public sealed partial class Shell
 
     /// <summary>The window in front, 0 when it is one of the shell's.</summary>
     public nint Front { get; private set; }
+
+    private readonly HashSet<nint> _wanting = [];
+
+    /// <summary>Whether a window has flashed for attention and not been looked at since.</summary>
+    public bool Wants(nint window) => _wanting.Contains(window);
+
+    public void Flashed(nint window)
+    {
+        if (window != Front)
+        {
+            _wanting.Add(window);
+        }
+    }
 
     public IReadOnlyList<TrayIcon> TrayIcons { get; set; } = [];
 
@@ -106,7 +136,6 @@ public sealed partial class Shell
 
     public bool StartsWithWindows { get; private set; }
 
-    public MediaState? Playing { get; private set; }
 
     public DesktopList DesktopRow { get; private set; } = new([], 0);
 
@@ -176,9 +205,14 @@ public sealed partial class Shell
         }
     });
 
+    // Set by the installer's --quit; see Leaving.
+    private EventWaitHandle? _leave;
+
     public void Start()
     {
         CpuPast.SetRange(0, 1);
+        _leave = new EventWaitHandle(false, EventResetMode.AutoReset, Leaving.Signal(Environment.ProcessId));
+        ThreadPool.RegisterWaitForSingleObject(_leave, (_, _) => OnUi(Quit), null, Timeout.Infinite, executeOnlyOnce: true);
         OpenOwn();
         if (IsSample)
         {
@@ -200,6 +234,7 @@ public sealed partial class Shell
         }
 
         ReadApps();
+        Pool("Run history", Runs.Load);
         Pool("Files", Files.Build);
         Pool("Recent files", ReadRecent);
         if (IsDry && Environment.GetEnvironmentVariable("MERIDIAN_TEST_NOTICE") is { Length: > 0 } said)
@@ -219,6 +254,8 @@ public sealed partial class Shell
         _watch?.Stop();
         _deskWatch?.Dispose();
         CloseOwn();
+        CloseMusic();
+        _runs?.Flush();
         Work(static () => { });
         _services?.Join(1500);
         if (!IsDry)
@@ -276,10 +313,15 @@ public sealed partial class Shell
             });
             Every(ref media, near ? 1 : 2, "Media", () =>
             {
-                MediaState? read = _media.Read().GetAwaiter().GetResult();
-                if (read != Playing)
+                if (IsMusicTest)
                 {
-                    OnUi(() => Playing = read, desks: false);
+                    return;
+                }
+
+                MediaState? read = _media.Read().GetAwaiter().GetResult();
+                if (read != _theirs)
+                {
+                    OnUi(() => _theirs = read, desks: false);
                 }
             });
             Every(ref windows, 2, "Windows", () =>
@@ -345,7 +387,8 @@ public sealed partial class Shell
         float top = Math.Max(100_000, Math.Max(DownPast.High, UpPast.High) * 1.1f);
         DownPast.SetRange(0, top);
         UpPast.SetRange(0, top);
-        if (OpenKind == PanelKind.Load)
+        // Not while the summary is up: it stands still, and what reads for the list would be in its figures.
+        if (OpenKind == PanelKind.Load && _panel is not LoadApp { ShowsSummary: true })
         {
             Pool("Processes", ReadProcesses);
         }
@@ -440,6 +483,7 @@ public sealed partial class Shell
         {
             Windows = read;
             Front = front;
+            _wanting.Remove(front);
             _fullScreen = full;
             _icons = icons;
             BuildDock();
@@ -595,18 +639,27 @@ public sealed partial class Shell
 
     public void Save()
     {
-        if (!IsDry)
+        if (!IsDry || KeepsDry)
         {
             Settings.Save();
         }
     }
 
+    /// <summary>How often each app has been opened from here, for the menus that show what is used.</summary>
+    public FrequentApps Uses => field ??= new FrequentApps(Settings.Folder, keeps: !IsDry || KeepsDry);
+
     public void Launch(AppEntry app, bool elevated = false)
     {
+        Uses.Count(app.Id);
+
         // Asked for while the panel still has the keyboard, so what opens may take it.
         if (!IsDry)
         {
             AppIndex.Launch(app.Id, elevated);
+        }
+        else
+        {
+            NoteDry($"app {app.Id}{(elevated ? " as administrator" : "")}");
         }
 
         ClosePanel();
@@ -618,8 +671,22 @@ public sealed partial class Shell
         {
             AppIndex.Open(path, null, arguments);
         }
+        else
+        {
+            NoteDry($"path {path} {arguments}");
+        }
 
         ClosePanel();
+    }
+
+    /// <summary>What would have been started, for a test that chose its folder to read.</summary>
+    private static void NoteDry(string what, string file = "would-start.txt")
+    {
+        if (Environment.GetEnvironmentVariable("MERIDIAN_FOLDER") is { Length: > 0 })
+        {
+            Directory.CreateDirectory(Services.Settings.Folder);
+            File.AppendAllText(Path.Combine(Services.Settings.Folder, file), what + Environment.NewLine);
+        }
     }
 
     public void Press(DockItem item)
@@ -673,6 +740,13 @@ public sealed partial class Shell
         {
             WindowList.Close(window.Handle);
         }
+        else if (IsSample)
+        {
+            // A made-up window goes at once, so that what follows from its closing can be seen.
+            Windows = [.. Windows.Where(w => w.Handle != window.Handle)];
+            BuildDock();
+            Refresh();
+        }
     }
 
     public void Arrange(TaskWindow window, int part)
@@ -699,6 +773,21 @@ public sealed partial class Shell
         Refresh();
     }
 
+    /// <summary>Whether an app stands on the bar, rather than waiting in the drawer.</summary>
+    public bool OnBar(DockItem item) => !Settings.PinsInDrawer || item.Windows.Count > 0;
+
+    public void SetPinsInDrawer(bool on)
+    {
+        Settings.PinsInDrawer = on;
+        if (!on && OpenKind == PanelKind.Pins)
+        {
+            ClosePanel();
+        }
+
+        Save();
+        Refresh();
+    }
+
     /// <summary>Puts a pin at a place among the bar's items.</summary>
     public void MovePin(long item, int slot)
     {
@@ -707,10 +796,14 @@ public sealed partial class Shell
             return;
         }
 
-        // Counted among the ones the bar shows; a pin whose app is gone keeps its place.
-        string? before = Dock.Skip(slot).FirstOrDefault(i => i.IsPinned && i.App != app)?.Key;
+        // The slot counts only what can be dragged there: the pins that stand on the bar. Those in the drawer, and a
+        // pin whose app is gone, keep their places.
+        DockItem[] shown = [.. Dock.Where(i => i.IsPinned && OnBar(i))];
+        string? before = shown.Skip(slot).FirstOrDefault(i => i.App != app)?.Key;
+        string? after = shown.LastOrDefault(i => i.App != app)?.Key;
         pins.Remove(app.Id);
-        int at = before == null ? pins.Count : pins.IndexOf(before);
+        // Past the last one seen, it follows that one, not the hidden ones at the end.
+        int at = before != null ? pins.IndexOf(before) : after != null ? pins.IndexOf(after) + 1 : pins.Count;
         pins.Insert(at, app.Id);
         Save();
         BuildDock();
@@ -798,7 +891,6 @@ public sealed partial class Shell
         });
     }
 
-    public void Send(MediaAct act) => Do(() => _media.Send(act).GetAwaiter().GetResult());
 
     public void GoToDesktop(int desktop)
     {

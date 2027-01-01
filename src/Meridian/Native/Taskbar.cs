@@ -17,6 +17,27 @@ public static class Taskbar
         }
     }
 
+    /// <summary>Shows them again unless a shell is running, which then has them hidden on purpose. The mutex is the
+    /// one a shell holds for as long as it lives; one ended by force leaves it abandoned, or gone.</summary>
+    public static void RestoreIfNoShell()
+    {
+        using var only = new Mutex(false, @"Local\Meridian.Shell");
+        try
+        {
+            if (!only.WaitOne(0))
+            {
+                return;
+            }
+        }
+        catch (AbandonedMutexException)
+        {
+            // Ended by force; it is ours now.
+        }
+
+        SetHidden(false);
+        only.ReleaseMutex();
+    }
+
     /// <summary>Explorer's own bars: a tray window of the shell's has the same class name.</summary>
     public static List<nint> Find()
     {

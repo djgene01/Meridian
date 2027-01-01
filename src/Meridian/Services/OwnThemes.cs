@@ -19,6 +19,9 @@ public sealed class ThemeFile
 
     public string? About { get; set; }
 
+    /// <summary>A theme Meridian comes with, to start from: what is left as that one has it looks as it does there.</summary>
+    public string? From { get; set; }
+
     // ---- Colours, as #rrggbb ----
 
     public string? Background { get; set; }
@@ -83,11 +86,53 @@ public sealed class ThemeFile
 
     public string? StartLabel { get; set; }
 
+    /// <summary>meridian, classic95, classic98, xp, seven or tiles.</summary>
+    public string? StartMenu { get; set; }
+
+    public ThemeStartButton? StartButton { get; set; }
+
     /// <summary>original, tinted or black-and-white.</summary>
     public string? Icons { get; set; }
 
     /// <summary>plain, globe, map, hills or ridges.</summary>
     public string? Drawing { get; set; }
+
+    // ---- Finer looks, each optional ----
+
+    /// <summary>Parts painted their own way; the names are those of <see cref="PartLook.Names"/>.</summary>
+    public Dictionary<string, ThemeLook>? Parts { get; set; }
+
+    public int? TitleHeight { get; set; }
+
+    public string? TitleFont { get; set; }
+
+    public string? BarFont { get; set; }
+
+    public string? MenuFont { get; set; }
+
+    public int? ClockLines { get; set; }
+
+    public int? ProgressSegments { get; set; }
+
+    public string? FrameColor { get; set; }
+
+    public string? Scrollbar { get; set; }
+
+    /// <summary>The scrollbar at rest, in pixels.</summary>
+    public int? ScrollbarWidth { get; set; }
+
+    /// <summary>line, etched or fade.</summary>
+    public string? Separators { get; set; }
+
+    /// <summary>none, soft or hard.</summary>
+    public string? Shadow { get; set; }
+
+    public string? BodyFont { get; set; }
+
+    public bool? ShadowLabels { get; set; }
+
+    /// <summary>The smaller text and quicker changes of the older themes.</summary>
+    public bool? Compact { get; set; }
 }
 
 [JsonSourceGenerationOptions(WriteIndented = true, PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, PropertyNameCaseInsensitive = true,
@@ -106,7 +151,7 @@ internal sealed partial class ThemeJson : JsonSerializerContext
 public sealed class FileProblemException(string message) : Exception(message);
 
 /// <summary>The themes kept as files in a folder of the shell's own.</summary>
-public static class OwnThemes
+public static partial class OwnThemes
 {
     public const int Most = 60;
 
@@ -259,6 +304,16 @@ public static class OwnThemes
             panels = panels with { Fonts = new UiFontFiles { Regular = font, Bold = font } };
         }
 
+        if (Color(file.Scrollbar, "scrollbar") is { } handle)
+        {
+            panels = panels with { Scrollbar = handle, ScrollbarActive = handle };
+        }
+
+        if (file.Compact == true)
+        {
+            panels = panels with { CaptionSize = 12, SmallSize = 13, FontSize = 14, LeadSize = 16, HeadingSize = 19, TitleSize = 26, DisplaySize = 48, Spring = new SpringSpec(0.05, 0) };
+        }
+
         Theme bar = panels;
         if (Color(file.Bar, "bar") is { } strip)
         {
@@ -292,9 +347,25 @@ public static class OwnThemes
         float high = Within(file.BarHeight, "barHeight", 40, 64) ?? (floats ? 40 : 48);
         ColorF ground = Color(file.Desktop, "desktop") ?? background;
         ColorF lines = Readable(Color(file.DesktopLines, "desktopLines") ?? (ground.Contrast(text) >= 4.5f ? text : On(ground)), [ground], file.DesktopLines == null ? null : "desktopLines", notes);
-        string? start = Words(file.StartLabel, "startLabel", 12);
-        return new Skin
+        if (Font(file.BarFont, "barFont") is { } barFont)
         {
+            bar = bar with { Fonts = new UiFontFiles { Regular = barFont, Bold = barFont } };
+        }
+
+        var made = new Skin
+        {
+            Parts = PartsOf(file.Parts, notes),
+            TitleHigh = Within(file.TitleHeight, "titleHeight", 20, 36) ?? 24,
+            TitleFont = Font(file.TitleFont, "titleFont"),
+            MenuFont = Font(file.MenuFont, "menuFont"),
+            ClockLines = Within(file.ClockLines, "clockLines", 1, 2) ?? 1,
+            ProgressSegments = Within(file.ProgressSegments, "progressSegments", 0, 40) ?? 0,
+            FrameColor = Color(file.FrameColor, "frameColor"),
+            ScrollbarWidth = Within(file.ScrollbarWidth, "scrollbarWidth", 6, 16) ?? 0,
+            Separators = OneOf(file.Separators, "separators", "line", "etched", "fade") ?? "line",
+            ShadowStyle = OneOf(file.Shadow, "shadow", "none", "soft", "hard"),
+            BodyFont = Font(file.BodyFont, "bodyFont"),
+            ShadowLabels = file.ShadowLabels ?? false,
             Id = file.Id,
             Name = name,
             About = about,
@@ -311,12 +382,14 @@ public static class OwnThemes
             BarHeight = high,
             AppsAtStart = !(file.AppsInMiddle ?? floats),
             NamesWindows = file.NamesWindows ?? false,
-            StartLabel = start,
+            // A built-in's own button is taken as it is: it says more than a file can, and isn't judged as a written one.
+            Start = file.From != null && KeepsStart(file) ? new StartButton() : StartOf(file, bar.Surface, notes),
+            StartMenu = MenuOf(file.StartMenu),
             IsChiselled = isChiselled,
             Light = panel.Mix(ColorF.White, isDark ? 0.3f : 0.85f),
             Shade = panel.Mix(ColorF.Black, 0.35f),
             Dark = panel.Mix(ColorF.Black, 0.75f),
-            Frame = Within(file.FrameWidth, "frameWidth", 1, 3) ?? 1,
+            Frame = Within(file.FrameWidth, "frameWidth", 1, 4) ?? 1,
             HeldFill = highlight,
             HeldInks = new Inks(lit, lit, lit),
             RowFill = highlight,
@@ -327,8 +400,9 @@ public static class OwnThemes
             GroundText = lines,
             Pictures = One(file.Icons, "icons", ["original", "tinted", "black-and-white"]) switch { 1 => PictureStyle.Tinted, 2 => PictureStyle.OneBit, _ => PictureStyle.AsTheyAre },
             Palette = [isDark ? raised : text, isDark ? text : background],
-            Drawing = One(file.Drawing, "drawing", ["plain", "globe", "map", "hills", "ridges"]) ?? Drawings.Globe,
+            Drawing = One(file.Drawing, "drawing", s_drawings) ?? Drawings.Globe,
         };
+        return file.From == null ? made : Based(file, made, notes);
     }
 
     /// <summary>The nearest a file can say to a theme Meridian comes with, as somewhere to start from.</summary>
@@ -337,7 +411,7 @@ public static class OwnThemes
         ColorF ground = skin.Ground ?? panels.Background;
         return new ThemeFile
         {
-            Id = skin.Id, Name = skin.Name, About = skin.About,
+            Id = skin.Id, Name = skin.Name, About = skin.About, From = IsBuiltIn(skin.Id) ? skin.Id : null,
             Background = Hex(panels.Background), Panel = Hex(panels.Surface), Raised = Hex(panels.RaisedSurface), Border = Hex(panels.Border),
             Text = Hex(panels.Text), MutedText = Hex(panels.MutedText), Accent = Hex(panels.Accent), Field = Hex(panels.Field),
             Error = Hex(panels.Error), Success = Hex(panels.Success), Warning = Hex(panels.Warning),
@@ -347,11 +421,23 @@ public static class OwnThemes
             Desktop = Hex(ground), DesktopLines = Hex(skin.GroundText ?? panels.Text),
             Font = panels.Fonts?.Regular, FigureFont = skin.Figures, Corners = (int)skin.Control, FrameWidth = (int)skin.Frame,
             Chiselled = skin.IsChiselled, FloatingBar = skin.Margin > 0, BarHeight = (int)skin.BarHeight, AppsInMiddle = !skin.AppsAtStart,
-            NamesWindows = skin.NamesWindows, StartLabel = skin.StartLabel,
+            NamesWindows = skin.NamesWindows, StartMenu = Menus[(int)skin.StartMenu], StartButton = DescribeStart(skin.Start),
+            StartLabel = DescribeStart(skin.Start) == null ? skin.Start.Label : null,
             Icons = skin.Pictures switch { PictureStyle.AsTheyAre => "original", PictureStyle.OneBit => "black-and-white", _ => "tinted" },
-            Drawing = Drawings.Names[skin.Drawing].ToLowerInvariant(),
+            Drawing = s_drawings[skin.Drawing],
+            Parts = DescribeParts(skin),
+            TitleHeight = skin.TitleHigh == 24 ? null : (int)skin.TitleHigh, TitleFont = skin.TitleFont, MenuFont = skin.MenuFont,
+            BarFont = bar.Fonts?.Regular == panels.Fonts?.Regular ? null : bar.Fonts?.Regular,
+            ClockLines = skin.ClockLines == 1 ? null : skin.ClockLines, ProgressSegments = skin.ProgressSegments == 0 ? null : skin.ProgressSegments,
+            FrameColor = skin.FrameColor is { } round ? Hex(round) : null, Scrollbar = null,
+            ScrollbarWidth = skin.ScrollbarWidth == 0 ? null : skin.ScrollbarWidth, Separators = skin.Separators == "line" ? null : skin.Separators,
+            Shadow = skin.ShadowStyle, BodyFont = skin.BodyFont, ShadowLabels = skin.ShadowLabels ? true : null,
+            Compact = panels.Spring.Equals(new SpringSpec(0.05, 0)) ? true : null,
         };
     }
+
+    // In the order of Drawings.Names, in the words a file uses.
+    private static readonly string[] s_drawings = ["plain", "globe", "map", "hills", "ridges", "lattice", "lights", "planes"];
 
     // ---- What a file may say ---------------------------------------------------------------------------------------
 
@@ -426,6 +512,11 @@ public static class OwnThemes
     }
 
     internal static string Short(string text) => text.Length <= 60 ? text : text[..60] + "…";
+
+    private static string? OneOf(string? word, string what, params string[] words) =>
+        string.IsNullOrWhiteSpace(word) ? null
+        : words.FirstOrDefault(w => w.Equals(word.Trim(), StringComparison.OrdinalIgnoreCase))
+            ?? throw new FileProblemException($"\"{what}\" is \"{Short(word)}\"; it is one of {string.Join(", ", words)}.");
 
     private static string? Font(string? name, string what)
     {

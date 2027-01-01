@@ -10,7 +10,7 @@ public static class AgentServer
 {
     private const string Newest = "2026-07-28", Handshake = "2025-11-25";
     private const string VersionKey = "io.modelcontextprotocol/protocolVersion", ServerKey = "io.modelcontextprotocol/serverInfo";
-    private const int LongestLine = 1_000_000;
+    private const int LongestLine = 2_000_000;
 
     private const string Instructions =
         "Meridian is the desktop shell of this Windows computer. With these tools you make and change its themes, and the widgets on its desktop, for the person you work for. "
@@ -122,7 +122,7 @@ public static class AgentServer
 
     public static string? Text(JsonNode? node) => node is JsonValue value && value.TryGetValue(out string? text) ? text : null;
 
-    private static JsonObject Self() => new() { ["name"] = "meridian", ["title"] = "Meridian", ["version"] = "1.1.0" };
+    private static JsonObject Self() => new() { ["name"] = "meridian", ["title"] = "Meridian", ["version"] = "1.2.0" };
 
     private static JsonObject Refused(JsonNode? id, int code, string message, JsonObject? data = null)
     {

@@ -29,7 +29,7 @@ public abstract partial class WidgetsApp : SkinnedApp
         }
 
         bool stripped = named && Skin.Caption == null;
-        using (Column(id: 1).FillWidth().Grow().MinHeight(0).ScrollY().Scrollbars().Pad(new Edges(14, stripped ? 8 : 12, 14, 12)).Gap(10))
+        using (Column(id: 1).FillWidth().Grow().MinHeight(0).ScrollY().Bars(Colors).Pad(new Edges(14, stripped ? 8 : 12, 14, 12)).Gap(10))
         {
             foreach (WidgetPart part in widget.View)
             {
@@ -59,6 +59,12 @@ public abstract partial class WidgetsApp : SkinnedApp
                 Text(name).Small().TextColor(Colors.MutedText).Ellipsis().Decorative();
             }
 
+            return;
+        }
+
+        if (skin.Part("title") is { } look)
+        {
+            PaintedTitle(look, name, wide - (EdgeWide(skin) * 2), null, 2);
             return;
         }
 
@@ -293,7 +299,7 @@ public abstract partial class WidgetsApp : SkinnedApp
                     number.Set(figure);
                 }
 
-                NumberField(number, NumberedCommand(at), id: 2, label: label).FillWidth().MinWidth(0);
+                NumberField(number, NumberedCommand(at), id: 2, label: label).FillWidth().MinWidth(0).Fielded(Colors);
                 break;
             case PartKind.Input:
                 string typed = value == null ? "" : Formula.Show(value);
@@ -302,11 +308,11 @@ public abstract partial class WidgetsApp : SkinnedApp
                     part.Editor.SetText(typed);
                 }
 
-                TextField(part.Editor, file.Placeholder, id: 2, label: label).FillWidth().MinWidth(0).OnChange(TypedCommand(at));
+                TextField(part.Editor, file.Placeholder, id: 2, label: label).FillWidth().MinWidth(0).OnChange(TypedCommand(at)).Fielded(Colors);
                 break;
             case PartKind.Choice:
                 Offer(widget, part, value);
-                Select(part.Choice!, part.Shown, ChosenCommand(at), id: 2, label: label).FillWidth().MinWidth(0);
+                Select(part.Choice!, part.Shown, ChosenCommand(at), id: 2, label: label).FillWidth().MinWidth(0).Fielded(Colors);
                 break;
             case PartKind.Slider:
                 if (Formula.Number(value) is { } knob && Math.Abs(part.Slider!.Value - knob) > 1e-4)
@@ -318,7 +324,7 @@ public abstract partial class WidgetsApp : SkinnedApp
                 break;
             case PartKind.Progress:
                 float full = (float)Math.Clamp(Formula.Number(widget.Work(part.Value, names)) ?? 0, 0, 1);
-                Progress(full, theme.Accent).FillWidth().Label(label);
+                Meter(full, theme.Accent, 4, label);
                 break;
             case PartKind.Chart:
                 Line(theme, widget, part, names, label);
@@ -342,14 +348,7 @@ public abstract partial class WidgetsApp : SkinnedApp
 
         using (Row(id: 1, label: label).FillWidth().Gap(8).MinHeight(24).ItemsCenter().OnClick(flip).Role(Role.Checkbox, on).RingsFocus())
         {
-            Container square = Column().Size(16, 16).Center().Fill(theme.Field).Decorative();
-            using (Skin.IsChiselled ? square.Edge(Skin, Relief.Sunken) : square.Border(1, theme.Text))
-            {
-                if (on)
-                {
-                    Icon(Marks.Check).Size(14).TextColor(theme.Text);
-                }
-            }
+            CheckSquare(theme, on);
 
             Text(label).Small().MinWidth(0).Wrap().Decorative();
         }

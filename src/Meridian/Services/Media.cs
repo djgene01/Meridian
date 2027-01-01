@@ -11,6 +11,7 @@ public sealed record MediaState(string Title, string Artist, bool IsPlaying, boo
 public sealed class Media
 {
     private GlobalSystemMediaTransportControlsSessionManager? _manager;
+    private GlobalSystemMediaTransportControlsSession? _shown;
     private string _coverOf = "";
     private ImageSource? _cover;
 
@@ -19,7 +20,7 @@ public sealed class Media
         try
         {
             _manager ??= await GlobalSystemMediaTransportControlsSessionManager.RequestAsync();
-            GlobalSystemMediaTransportControlsSession? session = _manager.GetCurrentSession();
+            GlobalSystemMediaTransportControlsSession? session = _shown = Theirs(_manager);
             if (session == null)
             {
                 return null;
@@ -52,6 +53,43 @@ public sealed class Media
         }
     }
 
+    private static GlobalSystemMediaTransportControlsSession? Theirs(GlobalSystemMediaTransportControlsSessionManager manager) =>
+        Another(
+            manager.GetCurrentSession(),
+            manager.GetSessions(),
+            static session => session.SourceAppUserModelId,
+            static session => session.GetPlaybackInfo().PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing);
+
+    /// <summary>Which session is another app's to show. Meridian's own playing has a session too; it is read from the
+    /// player itself, so it is passed over here: the current one when it is another's, else one of the others that
+    /// plays, or the first of them.</summary>
+    public static T? Another<T>(T? current, IReadOnlyList<T> all, Func<T, string> app, Func<T, bool> playing)
+        where T : class
+    {
+        bool IsOwn(T session) => app(session).Contains("Meridian", StringComparison.OrdinalIgnoreCase);
+
+        if (current != null && !IsOwn(current))
+        {
+            return current;
+        }
+
+        T? first = null;
+        foreach (T session in all)
+        {
+            if (!IsOwn(session))
+            {
+                if (playing(session))
+                {
+                    return session;
+                }
+
+                first ??= session;
+            }
+        }
+
+        return first;
+    }
+
     private static async Task<ImageSource?> ReadCover(IRandomAccessStreamReference? reference)
     {
         if (reference == null)
@@ -77,7 +115,7 @@ public sealed class Media
     {
         try
         {
-            GlobalSystemMediaTransportControlsSession? session = _manager?.GetCurrentSession();
+            GlobalSystemMediaTransportControlsSession? session = _shown;
             if (session != null)
             {
                 _ = act switch

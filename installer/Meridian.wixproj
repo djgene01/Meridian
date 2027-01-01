@@ -1,0 +1,25 @@
+<!-- WiX Toolset 5.0.2 (MS-RL), pinned and restored from NuGet; nothing is installed on the computer.
+     Not 6 or later, whose maintenance fee terms differ. Build with build.ps1, which makes the inputs. -->
+<Project Sdk="WixToolset.Sdk/5.0.2">
+  <PropertyGroup>
+    <OutputName>Meridian-$(ProductVersion)-win-x64</OutputName>
+    <OutputType>Package</OutputType>
+    <InstallerPlatform>x64</InstallerPlatform>
+    <Cultures>en-US</Cultures>
+    <SuppressSpecificWarnings></SuppressSpecificWarnings>
+    <DefineConstants>ProductVersion=$(ProductVersion);Gen=$(GenDir);Icon=$(MSBuildThisFileDirectory)..\src\Meridian\Assets\Meridian.ico</DefineConstants>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Package.wxs" />
+    <Compile Include="Interface.wxs" />
+    <Compile Include="$(GenDir)Files.wxs" />
+  </ItemGroup>
+  <!-- See opaque.ps1: before validation, so that ICE checks what is shipped. -->
+  <Target Name="OpaqueText" AfterTargets="CoreCompile" BeforeTargets="WindowsInstallerValidation">
+    <Exec Command="powershell -NoProfile -ExecutionPolicy Bypass -File &quot;$(MSBuildThisFileDirectory)opaque.ps1&quot; -Msi &quot;$([System.IO.Path]::GetFullPath('$(IntermediateOutputPath)%(CultureGroup.OutputFolder)$(TargetFileName)', '$(MSBuildProjectDirectory)'))&quot;" />
+  </Target>
+  <ItemGroup>
+    <PackageReference Include="WixToolset.UI.wixext" Version="[5.0.2]" />
+  </ItemGroup>
+</Project>

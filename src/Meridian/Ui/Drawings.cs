@@ -1,13 +1,13 @@
-using System.Buffers.Binary;
+﻿using System.Buffers.Binary;
 
 namespace Meridian.Ui;
 
 /// <summary>The wallpapers Meridian draws itself, in the colours of the theme and at the size of the screen.</summary>
 public static class Drawings
 {
-    public const int Plain = 0, Globe = 1, Map = 2, Hills = 3, Ridges = 4;
+    public const int Plain = 0, Globe = 1, Map = 2, Hills = 3, Ridges = 4, Diamonds = 5, Aurora = 6, Facets = 7;
 
-    public static string[] Names { get; } = ["Plain", "Globe", "World map", "Green hills", "Mountains"];
+    public static string[] Names { get; } = ["Plain", "Globe", "World map", "Green hills", "Mountains", "Lattice", "Northern lights", "Planes"];
 
     public static string[] About { get; } =
     [
@@ -16,6 +16,9 @@ public static class Drawings
         "In dots, with your time zone lit",
         "Grass under a summer sky",
         "Range behind range, and a low sun",
+        "A quiet woven pattern",
+        "Ribbons of light in a deep sky",
+        "Flat planes meeting at an angle",
     ];
 
     private const int MaskWide = 4096, MaskHigh = 2048;
@@ -47,6 +50,48 @@ public static class Drawings
                 break;
             case Ridges:
                 DrawRidges(canvas, paints);
+                break;
+            case Diamonds:
+                canvas.Each((x, y) =>
+                {
+                    double u = (x + y) / scale / 28.0, v = (x - y + height) / scale / 28.0;
+                    bool odd = ((int)Math.Floor(u) + (int)Math.Floor(v)) % 2 == 0;
+                    double edge = Math.Min(u - Math.Floor(u), v - Math.Floor(v));
+                    return paints.Ground.Mix(edge < 0.06 ? ColorF.White : ColorF.Black, edge < 0.06 ? 0.09f : odd ? 0.05f : 0);
+                });
+                break;
+            case Aurora:
+                canvas.Each((x, y) =>
+                {
+                    double across = x / (double)width, down = y / (double)height;
+                    ColorF sky = paints.Ground.Mix(ColorF.Black, (float)(0.45 * (1 - down)));
+                    for (int ribbon = 0; ribbon < 3; ribbon++)
+                    {
+                        double mid = 0.3 + (ribbon * 0.17) + (0.11 * Math.Sin((across * (3.2 + ribbon)) + (ribbon * 2.1)));
+                        double away = (down - mid) / (down < mid ? 0.17 : 0.035);
+                        double glow = Math.Exp(-away * away) * (0.34 + (0.12 * Math.Sin((across * 19) + (ribbon * 5))));
+                        sky = sky.Mix(ColorF.FromRgb(ribbon == 0 ? 0x5CE0C0u : ribbon == 1 ? 0x58B8FFu : 0x9A8CF0u), (float)Math.Clamp(glow, 0, 1));
+                    }
+
+                    return sky;
+                });
+                break;
+            case Facets:
+                canvas.Each((x, y) =>
+                {
+                    double across = x / (double)width, down = y / (double)height;
+                    ColorF made = paints.Ground;
+                    // Each plane lies above a sloping line and is a shade lighter than what it covers.
+                    foreach ((double start, double slope, float light) in (ReadOnlySpan<(double, double, float)>)[(0.95, -0.55, 0.07f), (0.2, 0.62, 0.06f), (1.15, -0.95, 0.05f)])
+                    {
+                        if (down > start + (slope * across))
+                        {
+                            made = made.Mix(ColorF.FromRgb(0x4AA0E8), light * (float)(1.6 - down));
+                        }
+                    }
+
+                    return made;
+                });
                 break;
             default:
                 canvas.Each((_, _) => paints.Ground);
@@ -161,35 +206,68 @@ public static class Drawings
         });
     }
 
+    // Meadow's own view: a low sun on the right, three folds of farmland falling to one side, a stream winding up
+    // between them and a stand of round trees on the left.
     private static void DrawHills(Canvas on)
     {
-        ColorF high = Rgb(0x2F6FC4), low = Rgb(0xB4D6F2), white = Rgb(0xF8FBFD);
-        ColorF lit = Rgb(0x86B93C), deep = Rgb(0x3F7A24), far = Rgb(0x6FA04E);
-        double wide = on.Width, tall = on.Height;
+        ColorF high = Rgb(0x2F6FC4), low = Rgb(0xCBE3F4), white = Rgb(0xF8FBFD), sun = Rgb(0xFFF3B8);
+        ColorF lit = Rgb(0x8CBE3E), deep = Rgb(0x3A7324), far = Rgb(0x74A458), crop = Rgb(0xC9B94E);
+        ColorF water = Rgb(0x6FAFE0), trunk = Rgb(0x4A3A22), leaf = Rgb(0x2C5E22), shine = Rgb(0x5C9438);
+        double wide = on.Width, tall = on.Height, ratio = wide / tall;
+        (double X, double Y, double R)[] trees = [(0.09, 0.69, 0.050), (0.135, 0.71, 0.038), (0.175, 0.735, 0.028), (0.045, 0.715, 0.034)];
         on.Each((x, y) =>
         {
-            double across = x / wide, down = y / tall, ratio = wide / tall;
-            double front = 0.71 - (0.13 * Math.Sin((across * 2.7) + 0.25)) + (0.012 * Math.Sin(across * 11));
-            double back = 0.63 - (0.075 * Math.Sin((across * 3.9) + 3.5));
+            double across = x / wide, down = y / tall;
+            foreach ((double tx, double ty, double r) in trees)
+            {
+                double dx = (across - tx) * ratio, dy = down - ty;
+                if ((dx * dx) + (dy * dy) < r * r)
+                {
+                    return leaf.Mix(shine, (float)Math.Clamp(((dx - dy) / r * 0.7) + ((Fractal(across * 160, down * 90, 2, 3) - 0.5) * 1.6), 0, 1));
+                }
+
+                if (Math.Abs(dx) < r * 0.13 && dy > 0 && dy < r * 1.7)
+                {
+                    return trunk;
+                }
+            }
+
+            double front = 0.70 + (0.17 * across) - (0.035 * Math.Sin(across * 7.5));
+            double middle = 0.69 - (0.11 * across) + (0.045 * Math.Sin((across * 9) + 1.2));
+            double back = 0.57 + (0.03 * Math.Sin((across * 13) + 2)) + (0.02 * Math.Sin(across * 29));
             if (down > front)
             {
                 double depth = (down - front) / (1 - front);
+                double course = 0.58 + (0.11 * Math.Sin(depth * 7.5) * (1 - (depth * 0.5))) - (depth * 0.12);
+                if (Math.Abs(across - course) < 0.004 + (depth * depth * 0.05))
+                {
+                    return water.Mix(white, (float)Math.Clamp((Fractal(across * 40, down * 220, 2, 13) - 0.55) * 2, 0, 0.7));
+                }
+
                 double grass = Fractal(across * ratio * 90, down * 260 / (0.35 + depth), 3, 5);
-                double light = 0.55 + (0.4 * Math.Sin((across * 3.1) + 0.5)) - (depth * 0.45) + ((grass - 0.5) * 0.28);
-                return deep.Mix(lit, (float)Math.Clamp(light, 0, 1));
+                return deep.Mix(lit, (float)Math.Clamp(0.82 - (depth * 0.5) - (across * 0.18) + ((grass - 0.5) * 0.3), 0, 1));
+            }
+
+            if (down > middle)
+            {
+                // Fields run down the slope in strips, some of them ripe.
+                int strip = (int)Math.Floor((across * 11) + ((down - middle) * 9));
+                ColorF ground = (strip % 4) switch { 0 => crop, 2 => deep.Mix(lit, 0.45f), _ => deep.Mix(lit, 0.75f) };
+                return ground.Mix(deep, (float)Math.Clamp(((down - middle) * 1.4) + ((Fractal(across * ratio * 60, down * 120, 2, 9) - 0.5) * 0.3), 0, 0.7));
             }
 
             if (down > back)
             {
-                double light = 0.62 - ((down - back) * 2.2) + ((Fractal(across * ratio * 60, down * 120, 2, 9) - 0.5) * 0.16);
-                return deep.Mix(far, (float)Math.Clamp(light, 0, 1)).Mix(low, 0.18f);
+                return far.Mix(low, 0.28f).Mix(deep, (float)Math.Clamp((down - back) * 1.6, 0, 0.5));
             }
 
-            ColorF sky = high.Mix(low, (float)Math.Pow(Math.Clamp(down / 0.7, 0, 1), 0.9));
-            // Clouds flatten towards the horizon.
-            double cloud = Fractal(across * ratio * 2.6 / (0.55 + (down * 0.5)), down * 5.4, 6, 21);
-            double thick = Math.Clamp((cloud - 0.53) * 4.2, 0, 1) * Math.Clamp((0.6 - down) * 5, 0, 1);
-            return sky.Mix(white, (float)(thick * 0.92));
+            ColorF sky = high.Mix(low, (float)Math.Pow(Math.Clamp(down / 0.6, 0, 1), 1.1));
+            double away = Math.Sqrt(Math.Pow((across - 0.8) * ratio, 2) + Math.Pow(down - 0.2, 2));
+            sky = sky.Mix(sun, (float)Math.Clamp(1 - ((away - 0.055) * 7), 0, 1));
+            // A few heaped clouds lie low over the far ridge, and the top of the sky is clear.
+            double cloud = Fractal(across * ratio * 4.5, down * 11, 6, 37);
+            double thick = Math.Clamp((cloud - 0.55) * 6, 0, 1) * Math.Clamp(1 - (Math.Abs(down - 0.42) * 7), 0, 1);
+            return sky.Mix(white, (float)(thick * 0.95));
         });
     }
 

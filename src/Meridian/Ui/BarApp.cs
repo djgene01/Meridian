@@ -12,7 +12,8 @@ public sealed partial class BarApp(Shell shell, MonitorSpot spot) : SkinnedApp
     public AppWindow Own => Window;
 
     // All ids here are longs: the toolkit tells 6 from 6L, and the hover looks them up as longs.
-    private const long LoadId = 1, TrayId = 2, StatusId = 3, ClockId = 4, DockId = 5, LauncherId = 6, OverviewId = 7, PlayId = 8, DesktopId = 9, TimerId = 10;
+    private const long LoadId = 1, TrayId = 2, StatusId = 3, ClockId = 4, DockId = 5, LauncherId = 6, OverviewId = 7, PlayId = 8, DesktopId = 9, TimerId = 10, DrawerId = 11, CollapseId = 12, MusicId = 13;
+    private const float CollapseWide = 24;
     private readonly PointerState _pointer = new();
     private readonly WheelState _wheel = new();
     private readonly Dictionary<long, string> _names = [];
@@ -56,7 +57,11 @@ public sealed partial class BarApp(Shell shell, MonitorSpot spot) : SkinnedApp
 
         Skin skin = Skin;
         Root.Fill(theme.Surface).Gradient(skin.BarFill);
-        if (skin.HasDayLine)
+        if (skin.Part("bar") is { } painted)
+        {
+            Painted(painted, Context.Width, Context.Height, id: 960);
+        }
+        else if (skin.HasDayLine)
         {
             DayLine(theme, now);
         }
@@ -68,8 +73,13 @@ public sealed partial class BarApp(Shell shell, MonitorSpot spot) : SkinnedApp
         _names.Clear();
         Measure(skin);
         // Where all of it does not fit beside a centred dock, the ends keep their size and the dock scrolls in what is left.
+        // A button that is flush in the corner leaves no room before it.
+        StartButton button = Start(skin, theme);
+        // A bar never takes the keyboard, so a panel over it can't tell that the bar was clicked: the bar says so. A
+        // button takes its own click, and this is left with those on the empty parts.
         using (Grid().FillWidth().FillHeight().OnPointerMove(_pointer, HoverCommand)
-            .Columns(_isTight || skin.AppsAtStart ? [Track.Auto, Track.Fr(1), Track.Auto] : [Track.Fr(1), Track.Auto, Track.Fr(1)]).PadX(4).Gap(skin.AppsAtStart ? 6 : 12).ItemsCenter())
+            .OnClick(ClickEmptyCommand).OnContextMenu(ClickEmptyCommand).OnMiddleClick(ClickEmptyCommand).Focusable(false).Role(Role.Group).Label("Bar")
+            .Columns(_isTight || skin.AppsAtStart ? [Track.Auto, Track.Fr(1), Track.Auto] : [Track.Fr(1), Track.Auto, Track.Fr(1)]).Pad(new Edges(button.Shape == StartShape.OuterRound && (button.Picture == null || StartButton.Load(button.Picture, button.Frames) == null) ? 0 : 4, 0, 4, 0)).Gap(skin.AppsAtStart ? 6 : 12).ItemsCenter())
         {
             Places(theme);
             Apps(theme);
@@ -78,6 +88,8 @@ public sealed partial class BarApp(Shell shell, MonitorSpot spot) : SkinnedApp
     }
 
     private bool _isTight;
+
+    private const long TrayEndId = 4_999;
 
     // How wide the button of an app with a window is where windows are named; 0 where they aren't.
     private float _nameWide;
@@ -95,27 +107,37 @@ public sealed partial class BarApp(Shell shell, MonitorSpot spot) : SkinnedApp
             }
         }
 
-        float end = (shell.Countdowns.Count > 0 ? 80 : 0) + (IsMain ? 420 + (shell.Settings.ShowTray ? shell.TrayIcons.Count * 28 : 0) : 320);
-        float ends = 2 * end;
+        // The right end is mostly text, so it needs more where Windows asks text to be larger.
+        float grown = 1 + (0.4f * Math.Max(0, Context.TextScale - 1));
+        float end = (shell.Countdowns.Count > 0 ? 80 : 0) + (IsMain
+            ? ((420 + (shell.Playing != null ? 100 : 34)) * grown) + (shell.Settings.ShowTray ? shell.TrayIcons.Count * 28 : 0)
+            : 320 * grown);
+        float ends = 2 * Math.Max(end, _startWide + 80);
         if (skin.AppsAtStart)
         {
             int desktops = shell.DesktopRow.Names.Count;
-            ends = end + (IsMain && shell.Playing != null ? 200 : 0) + 110 + (desktops > 1 ? desktops * 28 : 0);
+            ends = end + (!IsMain ? 0 : shell.Playing != null ? 234 : 34) + 74 + Math.Max(36, _startWide) + (desktops > 1 ? desktops * 28 : 0);
         }
 
-        float room = Context.Width - ends - (idle * (Step + 2));
+        float room = Context.Width - ends - (idle * (Step + 2)) - (PinsControlWide is > 0 and float control ? control + 2 : 0);
         _nameWide = 0;
         if (open > 0 && (shell.Settings.NameWindows ?? skin.NamesWindows))
         {
             float each = Math.Min((room / open) - 2, Widest);
-            _nameWide = each < Narrowest ? 0 : each;
+            // Larger text needs a wider button to show more than a letter or two.
+            _nameWide = each < Narrowest * Math.Max(1, Context.TextScale) ? 0 : each;
         }
 
         _isTight = _nameWide == 0 && open * (Step + 2) > room;
     }
 
     // Narrower steps once there are many, so the ends keep their room.
-    private float Step => shell.Dock.Count > 22 ? 34 : 40;
+    private float Step => shell.Dock.Count(shell.OnBar) > 22 ? 34 : 40;
+
+    private bool HasPins => shell.Dock.Any(item => item.IsPinned);
+
+    // The room of what stands before the apps: the drawer's button, or the way to put the pins in it.
+    private float PinsControlWide => shell.Settings.PinsInDrawer ? Step : HasPins ? CollapseWide : 0;
 
     private void DayLine(Theme theme, DateTime now)
     {
@@ -136,23 +158,7 @@ public sealed partial class BarApp(Shell shell, MonitorSpot spot) : SkinnedApp
             _names[LauncherId] = "Apps and search (Windows key)";
             _names[OverviewId] = "All windows (Win+Tab)";
             Skin skin = Skin;
-            Inks inks = skin.HeldInksOr(theme, open);
-            Container start = Row(id: LauncherId, label: "Apps and search").Height(skin.StartLabel != null ? 36 : 32).PadX(8).Gap(8).ItemsCenter()
-                .Key(theme, open, raised: true)
-                .OnClick(OpenLauncherCommand).Role(Role.Button).RingsFocus().KeepSize();
-            if (skin.StartFill is { } fill)
-            {
-                start.Fill(skin.StartHeld).Gradient(open ? null : fill).PadX(14);
-            }
-
-            using (start)
-            {
-                Icon(Marks.Meridian).Size(20).TextColor(inks.Text).Decorative();
-                if (skin.StartLabel is { } word)
-                {
-                    Text(word).FontSize(skin.StartLeans ? 18 : theme.FontSize).Bold().Italic(skin.StartLeans).TextColor(inks.Text);
-                }
-            }
+            StartKey(theme, skin, Start(skin, theme), open);
 
             DesktopList desktops = shell.DesktopRow;
             if (desktops.Names.Count > 1)
@@ -200,6 +206,9 @@ public sealed partial class BarApp(Shell shell, MonitorSpot spot) : SkinnedApp
     }
 
     [Command]
+    private void ClickEmpty() => shell.ClosePanel();
+
+    [Command]
     private void OpenLauncher() => shell.Toggle(PanelKind.Launcher, Spot);
 
     [Command]
@@ -212,6 +221,11 @@ public sealed partial class BarApp(Shell shell, MonitorSpot spot) : SkinnedApp
 
     private bool IsHere(DockItem item)
     {
+        if (!shell.OnBar(item))
+        {
+            return false;
+        }
+
         if (IsMain || item.IsPinned)
         {
             return true;
@@ -232,57 +246,133 @@ public sealed partial class BarApp(Shell shell, MonitorSpot spot) : SkinnedApp
     {
         float step = Step;
         Skin skin = Skin;
-        Container dock = Row(id: DockId, label: "Apps").Gap(2).ItemsCenter().OnDrop(DropPinCommand);
-        using (_isTight || Skin.AppsAtStart ? dock.FillWidth().MinWidth(0).ScrollX() : dock.KeepSize())
+        bool scrolls = _isTight || Skin.AppsAtStart;
+        Container all = Row().Gap(2).ItemsCenter();
+        using (scrolls ? all.FillWidth().MinWidth(0) : all.KeepSize())
         {
-            foreach (DockItem item in shell.Dock)
+            // Outside what takes the drop, so the places a pin is dragged to are counted among apps alone.
+            PinsControl(theme);
+            Container dock = Row(id: DockId, label: "Apps").Gap(2).ItemsCenter().OnDrop(DropPinCommand);
+            using (scrolls ? dock.Grow().MinWidth(0).ScrollX() : dock.KeepSize())
             {
-                if (!IsHere(item))
+                foreach (DockItem item in shell.Dock)
                 {
-                    continue;
-                }
-
-                _names[item.Id] = item.Name;
-                bool front = false;
-                foreach (TaskWindow window in item.Windows)
-                {
-                    front |= window.Handle == shell.Front;
-                }
-
-                bool open = item.Windows.Count > 0, isNamed = open && _nameWide > 0;
-                Container button = isNamed
-                    ? Row(id: item.Id, label: item.Name).Size(_nameWide, 36).PadX(8).Gap(7).ItemsCenter()
-                    : Column(id: item.Id, label: item.Name).Size(step, 36).Center().Gap(3);
-                button.KeepSize().Key(theme, front, raised: open);
-                if (open && !front && skin.TaskFill is { } task)
-                {
-                    button.Fill(task);
-                }
-                else if (isNamed && !skin.IsChiselled)
-                {
-                    // Where nothing stands out, a line says where one window ends and the next begins.
-                    button.Border(1, front ? ColorF.Transparent : theme.Border);
-                }
-
-                Inks inks = skin.HeldInksOr(theme, front);
-                using (button
-                    .OnClick(PressCommand(item.Id)).OnMiddleClick(StartAnotherCommand(item.Id)).OnContextMenu(OpenMenuCommand(item.Id))
-                    .Draggable(item.IsPinned ? item.Id : null, DragAxis.Horizontal)
-                    .Role(Role.Button).Selected(front).RingsFocus())
-                {
-                    AppIcon(item.Icon, isNamed ? 20 : 24, front);
-                    if (isNamed)
+                    if (!IsHere(item))
                     {
-                        Text(NameOf(item)).Small().Bold(front && skin.IsChiselled).TextColor(inks.Text).Ellipsis().Grow().MinWidth(0);
+                        continue;
                     }
-                    else if (open || _nameWide == 0)
+
+                    _names[item.Id] = item.Name;
+                    bool front = false;
+                    foreach (TaskWindow window in item.Windows)
                     {
-                        // Beside named windows there are no lines under icons, so those of apps not running sit in the middle.
-                        Running(inks, item.Windows.Count, front);
+                        front |= window.Handle == shell.Front;
+                    }
+
+                    bool open = item.Windows.Count > 0, isNamed = open && _nameWide > 0;
+                    bool wants = false;
+                    foreach (TaskWindow window in item.Windows)
+                    {
+                        wants |= shell.Wants(window.Handle);
+                    }
+
+                    float high = Math.Min(36, Context.Height - 6);
+                    Container button = isNamed
+                        ? Row(id: item.Id, label: item.Name).Size(_nameWide, high).PadX(8).Gap(7).ItemsCenter()
+                        : Column(id: item.Id, label: item.Name).Size(step, high).Center().Gap(3);
+                    button.KeepSize().Key(theme, front, raised: open);
+                    if (open && !front && skin.TaskFill is { } task)
+                    {
+                        button.Fill(task);
+                    }
+                    else if (isNamed && !skin.IsChiselled)
+                    {
+                        // Where nothing stands out, a line says where one window ends and the next begins.
+                        button.Border(1, front ? ColorF.Transparent : theme.Border);
+                    }
+
+                    Inks inks = skin.HeldInksOr(theme, front);
+                    PartLook? look = !open ? null : (wants && !front ? skin.Part("taskAttention") : null) ?? skin.Part(front ? "taskActive" : "task");
+                    if (look != null)
+                    {
+                        button.Fill(ColorF.Transparent).HoverFill(ColorF.Transparent).PressedFill(ColorF.Transparent).Border(0, ColorF.Transparent);
+                    }
+                    else if (wants && !front)
+                    {
+                        // A window asking to be looked at, where the theme paints nothing of its own for it.
+                        button.Fill(theme.Warning.WithAlpha(0.35f)).Border(1, theme.Warning);
+                    }
+
+                    using (button
+                        .OnClick(PressCommand(item.Id)).OnMiddleClick(StartAnotherCommand(item.Id)).OnContextMenu(OpenMenuCommand(item.Id))
+                        .Draggable(item.IsPinned ? item.Id : null, DragAxis.Horizontal)
+                        .Role(Role.Button).Selected(front).RingsFocus())
+                    {
+                        if (look != null)
+                        {
+                            float wide = isNamed ? _nameWide : step, pad = isNamed ? 8 : 0;
+                            Painted(look, wide, high, pad, 0, 961);
+                            if (!front && !wants && skin.Part("taskHover") is { } over)
+                            {
+                                Painted(over, wide, high, pad, 0, 962).ShowOnHover();
+                            }
+                        }
+
+                        AppIcon(item.Icon, isNamed ? 20 : 24, front);
+                        if (isNamed && look != null)
+                        {
+                            using (Column().Grow().MinWidth(0))
+                            {
+                                Words(NameOf(item), look, inks.Text, null, false);
+                            }
+                        }
+                        else if (isNamed)
+                        {
+                            Text(NameOf(item)).Small().Bold(front && skin.IsChiselled).TextColor(inks.Text).Ellipsis().Grow().MinWidth(0);
+                        }
+                        else if (open || _nameWide == 0)
+                        {
+                            // Beside named windows there are no lines under icons, so those of apps not running sit in the middle.
+                            Running(inks, item.Windows.Count, front);
+                        }
                     }
                 }
             }
         }
+    }
+
+    private void PinsControl(Theme theme)
+    {
+        if (shell.Settings.PinsInDrawer)
+        {
+            bool open = shell.IsOpen(PanelKind.Pins, Spot);
+            _names[DrawerId] = "Pinned apps";
+            using (Column(id: DrawerId, label: "Pinned apps").Size(Step, 36).Center().KeepSize().Key(theme, open)
+                .OnClick(OpenDrawerCommand).Role(Role.Button).RingsFocus())
+            {
+                Icon(Marks.Drawer).Size(20).TextColor(Skin.HeldInksOr(theme, open).Text).Decorative();
+            }
+        }
+        else if (HasPins)
+        {
+            _names[CollapseId] = "Collapse pinned apps";
+            using (Column(id: CollapseId, label: "Collapse pinned apps").Size(CollapseWide, 32).Center().KeepSize().Key(theme)
+                .OnClick(CollapsePinsCommand).Role(Role.Button).RingsFocus())
+            {
+                Icon(Marks.Tuck).Size(14).TextColor(theme.MutedText).Decorative();
+            }
+        }
+    }
+
+    [Command]
+    private void OpenDrawer() => shell.Toggle(PanelKind.Pins, Spot, CentreOf(DrawerId));
+
+    [Command]
+    private void CollapsePins()
+    {
+        _hovered = 0;
+        shell.ClosePreview();
+        shell.SetPinsInDrawer(true);
     }
 
     private static string NameOf(DockItem item) => item.Windows.Count == 1 ? item.Windows[0].Title : $"{item.Windows.Count} {item.Name}";
@@ -396,8 +486,17 @@ public sealed partial class BarApp(Shell shell, MonitorSpot spot) : SkinnedApp
     private void State(Theme theme, DateTime now)
     {
         Skin skin = Skin;
-        Container end = Row().Gap(2).ItemsCenter().JustifyEnd().MinWidth(0);
-        if (!skin.AppsAtStart)
+        Container end = Row(id: TrayEndId).Gap(2).ItemsCenter().JustifyEnd().MinWidth(0);
+        PartLook? tray = skin.Part("tray");
+        if (tray != null)
+        {
+            end.Height(Context.Height).PadX(6).OnResize(TraySizedCommand);
+            if (tray.Left is { } divider)
+            {
+                end.BorderStart(1, divider);
+            }
+        }
+        else if (!skin.AppsAtStart)
         {
             end.FillWidth();
         }
@@ -412,20 +511,19 @@ public sealed partial class BarApp(Shell shell, MonitorSpot spot) : SkinnedApp
 
         using (end)
         {
+            if (tray != null && _trayWide > 0)
+            {
+                Painted(tray with { Left = null }, _trayWide, Context.Height, 6, 0, 963);
+            }
+
             if (!skin.AppsAtStart)
             {
                 Spacer();
             }
 
-            if (IsMain && !_isTight && shell.Playing is { } playing)
+            if (IsMain && !_isTight)
             {
-                _names[PlayId] = playing.IsPlaying ? "Pause" : "Play";
-                using (Row(id: PlayId, label: playing.IsPlaying ? "Pause" : "Play").Height(32).MaxWidth(200).PadX(8).Gap(8).ItemsCenter().Key(theme).MinWidth(0)
-                    .OnClick(PlayCommand).Role(Role.Button).RingsFocus())
-                {
-                    Icon(playing.IsPlaying ? Marks.Pause : Marks.Play).Size(14).TextColor(theme.Text).Decorative();
-                    Text(playing.Title).Small().Muted().Ellipsis().MinWidth(0);
-                }
+                Music(theme);
             }
 
             if (IsMain && !_isTight && shell.Settings.ShowLoad && shell.Load is { } load)
@@ -492,15 +590,21 @@ public sealed partial class BarApp(Shell shell, MonitorSpot spot) : SkinnedApp
             using (Button(theme, ClockId, PanelKind.Day, "Calendar and notices", OpenDayCommand))
             {
                 Inks inks = InksOf(PanelKind.Day);
-                Text($"{now:ddd d MMM}").Small().TextColor(inks.Muted);
+                ColorF faint = tray?.Text ?? inks.Muted, ink = tray?.Text ?? inks.Text;
                 float size = skin.Figures != null ? 16 : theme.FontSize;
-                if (shell.Settings.ShowSeconds)
+                string time = shell.Settings.ShowSeconds ? $"{now:T}" : $"{now:t}";
+                if (skin.ClockLines == 2 && Context.Height >= 36)
                 {
-                    Text($"{now:T}").Font(skin.Figures).FontSize(size).TextColor(inks.Text);
+                    using (Column().ItemsCenter())
+                    {
+                        Text(time).Font(skin.Figures).Caption().TextColor(ink);
+                        Text($"{now:d}").Caption().TextColor(faint);
+                    }
                 }
                 else
                 {
-                    Text($"{now:t}").Font(skin.Figures).FontSize(size).TextColor(inks.Text);
+                    Text($"{now:ddd d MMM}").Small().TextColor(faint);
+                    Text(time).Font(skin.Figures).FontSize(size).TextColor(ink);
                 }
             }
 
@@ -512,6 +616,51 @@ public sealed partial class BarApp(Shell shell, MonitorSpot spot) : SkinnedApp
             }
         }
     }
+
+    // Play or pause and the song's name while something is loaded; else the way to the music.
+    private void Music(Theme theme)
+    {
+        if (shell.Playing is not { } playing)
+        {
+            using (Button(theme, MusicId, PanelKind.Music, "Music", OpenMusicCommand))
+            {
+                Icon(Marks.Note).Size(16).TextColor(InksOf(PanelKind.Music).Muted).Decorative();
+            }
+
+            return;
+        }
+
+        _names[PlayId] = playing.IsPlaying ? "Pause" : "Play";
+        using (Column(id: PlayId, label: playing.IsPlaying ? "Pause" : "Play").Size(32).Center().Key(theme).KeepSize()
+            .OnClick(PlayCommand).Role(Role.Button).RingsFocus())
+        {
+            Icon(playing.IsPlaying ? Marks.Pause : Marks.Play).Size(14).TextColor(theme.Text).Decorative();
+        }
+
+        bool open = shell.IsOpen(PanelKind.Music, Spot);
+        _names[MusicId] = playing.Artist.Length > 0 ? $"Music: {playing.Title}, {playing.Artist}" : $"Music: {playing.Title}";
+        using (Row(id: MusicId, label: "Music").Height(32).MaxWidth(200).PadX(8).ItemsCenter().Key(theme, open).MinWidth(56)
+            .OnClick(OpenMusicCommand).Role(Role.Button).RingsFocus())
+        {
+            Text(playing.Title).Small().TextColor(InksOf(PanelKind.Music).Muted).Ellipsis().MinWidth(0);
+        }
+    }
+
+    private float _trayWide;
+
+    [Command]
+    private void TraySized()
+    {
+        float wide = LaidOutBoundsOf(TrayEndId).Width;
+        if (Math.Abs(wide - _trayWide) > 0.5f)
+        {
+            _trayWide = wide;
+            Invalidate();
+        }
+    }
+
+    [Command]
+    private void OpenMusic() => shell.Toggle(PanelKind.Music, Spot, CentreOf(MusicId));
 
     private Inks InksOf(PanelKind kind) => Skin.HeldInksOr(Colors, shell.IsOpen(kind, Spot));
 

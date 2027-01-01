@@ -22,18 +22,17 @@ public sealed partial class LauncherApp(Shell shell) : PanelApp(shell, PanelKind
 
     public override PanelSide Side => PanelSide.Start;
 
-    public override float Width => 700;
-
-    public override float Height => 600;
 
     private bool IsSearching => _query.Length > 0;
 
     protected override void Started(UiContext ui)
     {
         base.Started(ui);
+        _query.Suggesting = true;
         AddCommands();
         Fill();
-        Focus(FieldId);
+        ReadMenu();
+        FocusKeys();
     }
 
     // ---- What is found ---------------------------------------------------------------------------------------------
@@ -63,8 +62,14 @@ public sealed partial class LauncherApp(Shell shell) : PanelApp(shell, PanelKind
         Add("Recycle bin", "Opens the folder", Marks.Bin, () => Shell.OpenPath("shell:RecycleBinFolder"));
         Add(Shell.IsDarkMode ? "Light mode" : "Dark mode", "Command", Marks.Dark, () => { Shell.SetDarkMode(!Shell.IsDarkMode); Shell.ClosePanel(); });
         Add(Shell.IsAwake ? "Let the computer sleep" : "Keep awake", "Command", Marks.Awake, () => { Shell.SetAwake(!Shell.IsAwake); Shell.ClosePanel(); });
+        Add("Play music", "Your Music folder", Marks.Note, () => Shell.Toggle(PanelKind.Music, Spot, Spot.Bounds.Width / Spot.Scale / 2));
+        Add("Show the top apps by processor and memory", "Command", Marks.Gauge, () => Shell.ShowSummary(Spot));
+        Add("Run a command", "Command", Marks.Run, () => Shell.Toggle(PanelKind.Run, Spot));
         Add("Task Manager", "Command", Marks.Gauge, () => Shell.OpenPath("taskmgr.exe"));
         Add("Meridian settings", "Command", Marks.Sliders, Shell.OpenSettings);
+        bool tucked = Shell.Settings.PinsInDrawer;
+        Add(tucked ? "Show pinned apps on the bar" : "Collapse pinned apps into a drawer", "Command", Marks.Drawer,
+            () => { Shell.ClosePanel(); Shell.SetPinsInDrawer(!tucked); });
         if (Shell.Settings.DrawsDesktop)
         {
             Add("Wallpaper", "Choose what is behind the icons", Marks.Picture, Shell.OpenWallpapers);
@@ -105,6 +110,7 @@ public sealed partial class LauncherApp(Shell shell) : PanelApp(shell, PanelKind
     // A name typed and Enter pressed must not end the session: the buttons below do that.
     private void AskToLeave(Leaving way)
     {
+        CloseFlies(0);
         _powerOpen = true;
         Ask(way);
         Invalidate();
@@ -214,6 +220,13 @@ public sealed partial class LauncherApp(Shell shell) : PanelApp(shell, PanelKind
     private void Typed()
     {
         // The files are looked for beside the app thread; the last answer stays until the new one comes.
+        CloseFlies(0);
+        _powerOpen = false;
+        if (!IsSearching && !_finding)
+        {
+            FocusKeys();
+        }
+
         int asked = ++_asked;
         string query = _query.Value.Trim();
         if (query.Length < 2)
@@ -247,18 +260,41 @@ public sealed partial class LauncherApp(Shell shell) : PanelApp(shell, PanelKind
 
     // ---- What is shown ---------------------------------------------------------------------------------------------
 
+    private sealed class Shown(Action shown) : ControlState
+    {
+        protected override void OnRendered() => shown();
+    }
+
+    private Shown? _shown;
+
+    [Command]
+    private void Nothing()
+    {
+    }
+
     protected override void Body()
     {
         Theme theme = Colors;
+        if (Shell.IsDry)
+        {
+            // Nothing to see: it is there to be told when the menu has been painted.
+            Column().Size(0, 0).Decorative().Control(_shown ??= new Shown(() => Shell.NoteMenuShown(Style)), NothingCommand).Dispose();
+        }
+
         if (_appsSeen != Shell.Apps.Apps.Count)
         {
             Fill();
         }
 
+        if (Style != StartStyle.Meridian)
+        {
+            MenuBody(theme);
+            return;
+        }
+
         using (Column().FillWidth().Grow().MinHeight(0))
         {
             using (Row().FillWidth().Height(60).PadX(20).Gap(14).ItemsCenter().BorderBottom(1, theme.Border)
-                .OnKey(Keys.Down, StepCommand(1)).OnKey(Keys.Up, StepCommand(-1))
                 .OnKey(Keys.PageDown, StepCommand(8)).OnKey(Keys.PageUp, StepCommand(-8))
                 .OnKey(Keys.Enter, OpenActiveCommand).OnKey(Keys.Enter, KeyModifiers.Ctrl, ElevateActiveCommand)
                 .OnKey(Keys.P, KeyModifiers.Ctrl, PinActiveCommand)
@@ -270,7 +306,9 @@ public sealed partial class LauncherApp(Shell shell) : PanelApp(shell, PanelKind
                 using (Row().Grow().MinWidth(0).Height(34).PadX(skin.IsChiselled ? 8 : 0).ItemsCenter()
                     .Fill(skin.IsChiselled ? theme.Field : ColorF.Transparent).Edge(skin, Relief.Sunken))
                 {
+                    // Up and Down are bound on the field itself, which would otherwise keep them for its caret.
                     TextField(_query, "Search, or try a sum, 5 km in miles, timer 10", id: FieldId, label: "Search")
+                        .OnKey(Keys.Down, StepCommand(1)).OnKey(Keys.Up, StepCommand(-1))
                         .Grow().Lead().Fill(ColorF.Transparent).Border(0, ColorF.Transparent).Pad(0).FocusRing(false).OnChange(TypedCommand);
                 }
             }
@@ -301,7 +339,7 @@ public sealed partial class LauncherApp(Shell shell) : PanelApp(shell, PanelKind
         }
 
         using (Container list = Column(id: ListId, role: Role.List, label: IsSearching ? "Found" : "All apps")
-            .Grow().MinWidth(0).FillHeight().Pad(8).Scrollbars().Virtualize(_hits.Count, RowHigh)
+            .Grow().MinWidth(0).FillHeight().Pad(8).Bars(Colors).Virtualize(_hits.Count, RowHigh)
             .VirtualHeaders(_heads, _heads.Length, HeadHigh))
         {
             foreach (int row in list.RowsOnScreen)
@@ -320,7 +358,7 @@ public sealed partial class LauncherApp(Shell shell) : PanelApp(shell, PanelKind
         {
             if (Array.BinarySearch(_heads, row) >= 0)
             {
-                Text($"{LetterOf(hit.App!)}").Font(Skin.Figures).Small().Muted().Height(HeadHigh).PadX(12).PadTop(8);
+                Text($"{LetterOf(hit.App!)}").Font(Skin.Figures).Small().Muted().Height(HeadHigh).PadX(12).PadTop(Context.TextScale > 1.25f ? 4 : 8);
             }
 
             using (Row(label: hit.Name).FillWidth().Height(RowHigh).PadX(12).Gap(12).ItemsCenter().ListRow(theme, lit)
@@ -347,7 +385,8 @@ public sealed partial class LauncherApp(Shell shell) : PanelApp(shell, PanelKind
                     Text(hit.Name).TextColor(inks.Text).Grow().MinWidth(0).Ellipsis();
                 }
 
-                if (IsSearching)
+                // A narrow list has no room for what kind of thing it is; the mark says enough.
+                if (IsSearching && Style == StartStyle.Meridian)
                 {
                     Text(hit.Detail).Caption().TextColor(inks.Muted).MaxWidth(300).Ellipsis(EllipsisAt.Start);
                 }
@@ -442,7 +481,7 @@ public sealed partial class LauncherApp(Shell shell) : PanelApp(shell, PanelKind
     private void OpenRow(int row)
     {
         _menuFor = -1;
-        if (row < _hits.Count)
+        if (row >= 0 && row < _hits.Count)
         {
             _hits[row].Open();
         }

@@ -19,7 +19,7 @@ public sealed partial class DeskMenuApp(Shell shell, DeskApp desk, int column, i
     // Its row of sizes doesn't wrap, so it widens with the text.
     public override float Width => 264 * Math.Max(1, Shell.TextScale);
 
-    public override float Height => _renames ? 150 : _items.Length > 0 ? 270 : 330;
+    public override float Height => _renames ? 150 : _items.Length > 0 ? 270 : 365;
 
     protected override bool FitsContent => true;
 
@@ -85,6 +85,7 @@ public sealed partial class DeskMenuApp(Shell shell, DeskApp desk, int column, i
 
         Act(theme, 7, Marks.Picture, "Wallpaper and themes", SettingsCommand);
         Act(theme, 8, Marks.Sliders, "Display settings", DisplayCommand);
+        Act(theme, 9, Marks.Run, "Run a command", RunCommandCommand);
     }
 
     private void OfItems(Theme theme)
@@ -138,7 +139,7 @@ public sealed partial class DeskMenuApp(Shell shell, DeskApp desk, int column, i
     {
         using (Column(label: "Rename").FillWidth().Pad(12).Gap(10))
         {
-            TextField(_name, id: NameId, label: "Name").FillWidth().OnChange(ChangedCommand).OnKey(Keys.Enter, DoneCommand).Error(_wrong);
+            TextField(_name, id: NameId, label: "Name").FillWidth().OnChange(ChangedCommand).OnKey(Keys.Enter, DoneCommand).Error(_wrong).Fielded(Colors);
             if (_wrong != null)
             {
                 Text(_wrong).Small().Wrap().Decorative();
@@ -147,7 +148,7 @@ public sealed partial class DeskMenuApp(Shell shell, DeskApp desk, int column, i
             using (Row().FillWidth().Gap(8).JustifyEnd())
             {
                 Push("Cancel", LeaveNowCommand);
-                Button("Rename", DoneCommand, ButtonKind.Primary);
+                Button("Rename", DoneCommand, ButtonKind.Primary).Pushed(Colors);
             }
         }
     }
@@ -287,6 +288,9 @@ public sealed partial class DeskMenuApp(Shell shell, DeskApp desk, int column, i
 
     [Command]
     private void Settings() => Shell.OpenWallpapers();
+
+    [Command]
+    private void RunCommand() => Shell.Toggle(PanelKind.Run, Spot);
 
     [Command]
     private void Display() => Shell.OpenPath("ms-settings:display");

@@ -44,15 +44,27 @@ public abstract partial class PanelApp(Shell shell, PanelKind kind) : SkinnedApp
         PanelKind.Load => "Load",
         PanelKind.Tray => "App icons",
         PanelKind.Overview => "All windows",
+        PanelKind.Pins => "Pinned apps",
+        PanelKind.Music => "Music",
+        PanelKind.Run => "Run",
         _ => "App menu",
     };
 
     protected virtual bool FitsContent => false;
 
+    /// <summary>True while a dialog of the panel's own has the keyboard, which must not close it.</summary>
+    protected bool IsAsking { get; set; }
+
     /// <summary>False for one that is a whole screen, not a window over it.</summary>
     protected virtual bool IsFramed => true;
 
     protected virtual string CaptionName => Name;
+
+    /// <summary>False where a panel has its own heading in place of the title strip of a period theme.</summary>
+    protected virtual bool IsCaptioned => true;
+
+    /// <summary>What the frame and the title strip add to the window's height.</summary>
+    public float Room(Skin skin) => IsCaptioned ? FrameRoom(skin) : EdgeWide(skin) * 2;
 
     protected override void Started(UiContext ui)
     {
@@ -76,7 +88,7 @@ public abstract partial class PanelApp(Shell shell, PanelKind kind) : SkinnedApp
         {
             _had = true;
         }
-        else if (_had && !_leaving)
+        else if (_had && !_leaving && !IsAsking)
         {
             Shell.ClosePanel();
         }
@@ -97,6 +109,8 @@ public abstract partial class PanelApp(Shell shell, PanelKind kind) : SkinnedApp
     [Command]
     protected void LeaveNow() => Shell.ClosePanel();
 
+    protected override Command? TitleClose => LeaveNowCommand;
+
     protected override void Render()
     {
         Theme theme = Colors;
@@ -104,7 +118,11 @@ public abstract partial class PanelApp(Shell shell, PanelKind kind) : SkinnedApp
         if (IsFramed)
         {
             Frame(theme);
-            Caption(CaptionName);
+            if (IsCaptioned)
+            {
+                Caption(CaptionName);
+            }
+
         }
 
         if (FitsContent)
@@ -141,7 +159,7 @@ public abstract partial class PanelApp(Shell shell, PanelKind kind) : SkinnedApp
             return;
         }
 
-        height += FrameRoom(Skin);
+        height += Room(Skin);
 
         nint hwnd = Window.Native.Window;
         Win.GetWindowRect(hwnd, out RECT now);

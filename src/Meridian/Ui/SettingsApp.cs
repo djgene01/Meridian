@@ -46,9 +46,11 @@ public sealed partial class SettingsApp(Shell shell) : SkinnedApp
             }
         }
 
-        using (Column().FillWidth().Grow().MinHeight(0).ScrollY().Scrollbars().PadX(28).PadY(24).Gap(28))
+        using (Column().FillWidth().Grow().MinHeight(0).ScrollY().Bars(Colors).PadX(28).PadY(24).Gap(28))
         {
             Themes(theme);
+            StartMenus(theme);
+            StartButtons(theme);
             if (Skin.Panels == null)
             {
                 Appearance(theme);
@@ -61,6 +63,7 @@ public sealed partial class SettingsApp(Shell shell) : SkinnedApp
             {
                 Choice(1, "Bar on every screen", "Otherwise only on the main one", Settings.BarOnEveryScreen);
                 Choice(8, "Names of windows", "Beside their icons, while there is room", Settings.NameWindows ?? Skin.NamesWindows);
+                Choice(12, "Pinned apps in a drawer", "They leave the bar while they have no window", Settings.PinsInDrawer);
                 Choice(2, "Processor load", "The last minute as a line, beside the clock", Settings.ShowLoad);
                 Choice(3, "Icons of running apps", "In the bar itself; otherwise behind an arrow", Settings.ShowTray);
                 Choice(4, "Seconds", "On the clock", Settings.ShowSeconds);
@@ -70,6 +73,7 @@ public sealed partial class SettingsApp(Shell shell) : SkinnedApp
             {
                 Choice(5, "Windows key", "Opens apps and search instead of the Start menu", Settings.WinKeyOpensLauncher);
                 Choice(6, "Win+Tab", "Opens all windows instead of Task View", Settings.WinTabOpensOverview);
+                Choice(20, "Win+R", "Opens the Run window, which keeps your commands, in plain text on this computer", Settings.WinROpensRun);
             }
 
             using (Section("Meridian"))
@@ -95,8 +99,14 @@ public sealed partial class SettingsApp(Shell shell) : SkinnedApp
         Theme theme = Colors;
         Skin skin = Skin;
         Container bar = TitleBar().Height(32).PadX(4).Gap(4).ItemsCenter();
-        using (skin.CaptionIsCentred ? bar.Fill(theme.Surface).BorderBottom(1, theme.Border) : bar.Gradient(strip))
+        PartLook? look = skin.Part("title");
+        using (skin.CaptionIsCentred ? bar.Fill(theme.Surface).BorderBottom(1, theme.Border) : (look == null ? bar.Gradient(strip) : bar.Fill(look.Sample(0.5f))))
         {
+            if (look != null)
+            {
+                Painted(look, Context.Width, 32, 4, 0, 970);
+            }
+
             if (skin.CaptionIsCentred)
             {
                 Box().Absolute(0, 8).Size(Context.Width - 8, 14).Gradient(strip).HitTest(false).Decorative();
@@ -117,7 +127,14 @@ public sealed partial class SettingsApp(Shell shell) : SkinnedApp
             {
                 TitleButton(1, Marks.Minimize, "Minimize", MinimizeCommand);
                 TitleButton(2, Marks.Maximize, "Maximize", MaximizeCommand);
-                TitleButton(3, Marks.Close, "Close", LeaveCommand);
+                if (skin.Part("close") is { } close)
+                {
+                    CloseKey(close, 22, LeaveCommand);
+                }
+                else
+                {
+                    TitleButton(3, Marks.Close, "Close", LeaveCommand);
+                }
             }
         }
     }
@@ -144,7 +161,7 @@ public sealed partial class SettingsApp(Shell shell) : SkinnedApp
 
     private Container Section(string name)
     {
-        Container section = Column(id: name[0], label: name).FillWidth().Gap(14);
+        Container section = Column(id: (name[0] * 100) + name.Length, label: name).FillWidth().Gap(14);
         Text(name).Heading().HeadingLevel(2);
         return section;
     }
@@ -178,6 +195,47 @@ public sealed partial class SettingsApp(Shell shell) : SkinnedApp
         }
     }
 
+    private static readonly (Ui.StartStyle? Style, string Name, string About)[] MenuChoices =
+    [
+        (null, "As the theme", "Each theme has its own"),
+        (Ui.StartStyle.Meridian, "Meridian", "A search field over every app"),
+        (Ui.StartStyle.Classic95, "Classic, 95", "One column, with submenus to the side"),
+        (Ui.StartStyle.Classic98, "Classic, 98", "As 95, with favourites and log off"),
+        (Ui.StartStyle.TwoColumnXp, "Two columns, XP", "Your programs beside your places"),
+        (Ui.StartStyle.TwoColumn7, "Two columns, 7", "All programs open in place"),
+        (Ui.StartStyle.Tiles10, "Tiles, 10", "A list beside tiles of pinned apps"),
+    ];
+
+    private void StartMenus(Theme theme)
+    {
+        using (Section("Start menu"))
+        using (RadioGroup(label: "Start menu").FillWidth())
+        using (Grid().FillWidth().Columns([Track.Fr(1), Track.Fr(1)]).Gap(8))
+        {
+            for (int i = 0; i < MenuChoices.Length; i++)
+            {
+                (Ui.StartStyle? style, string name, string about) = MenuChoices[i];
+                bool picked = style == Settings.StartMenu;
+                Inks inks = Skin.HeldInksOr(theme, picked);
+                using (Column(id: i + 1, label: name).FillWidth().Pad(8).Gap(2).Key(theme, picked)
+                    .OnClick(PickMenuCommand(i)).Role(Role.RadioButton, picked).RingsFocus())
+                {
+                    Text(name).TextColor(inks.Text).Ellipsis();
+                    Text(about).Caption().TextColor(inks.Muted).Wrap();
+                }
+            }
+        }
+    }
+
+    [Command]
+    private void PickMenu(int which)
+    {
+        Settings.StartMenu = MenuChoices[which].Style;
+        shell.ClosePanel();
+        shell.Save();
+        shell.Refresh();
+    }
+
     /// <summary>A theme in small: a panel over the bar, in its own colours.</summary>
     private void Miniature(Theme theme, Skin skin)
     {
@@ -197,7 +255,12 @@ public sealed partial class SettingsApp(Shell shell) : SkinnedApp
 
             using (Column().Absolute(6, 6).Size(52, 32).Fill(panel.Surface).Border(1, edge).Radius(skin.Card / 3).Clip())
             {
-                if (skin.Caption is { } caption)
+                // The painted title is what a recoloured theme changes; its plain gradient stays the first one's.
+                if (skin.Part("title") is { } title)
+                {
+                    Image(title.Paint(50, 7, Window.Scale)).Absolute(0, 0).Size(50, 7).Fit(ImageFit.Fill).Decorative();
+                }
+                else if (skin.Caption is { } caption)
                 {
                     Box().Absolute(0, 0).Size(50, 7).Gradient(caption);
                 }
@@ -212,8 +275,8 @@ public sealed partial class SettingsApp(Shell shell) : SkinnedApp
             using (Row().Absolute(floats ? 4 : 0, 44).Size(floats ? 78 : 86, floats ? 9 : 12).Fill(bar.Surface).Gradient(skin.BarFill)
                 .Border(1, skin.IsChiselled ? skin.Light : bar.Border).Radius(floats ? 2 : 0).Clip())
             {
-                Box().Absolute(2, 1).Size(skin.StartLabel != null ? 16 : 6, floats ? 5 : 8)
-                    .Fill(skin.StartFill != null ? skin.StartHeld : bar.MutedText);
+                Box().Absolute(2, 1).Size(skin.Start.Label != null ? 16 : 6, floats ? 5 : 8)
+                    .Fill(skin.Start.Rest is { } rest ? rest.Fill[^1] : bar.MutedText);
             }
         }
     }
@@ -280,14 +343,7 @@ public sealed partial class SettingsApp(Shell shell) : SkinnedApp
                 box.Description(about);
                 using (box)
                 {
-                    Container square = Column().Size(16, 16).Center().Fill(theme.Field).Decorative();
-                    using (Skin.IsChiselled ? square.Edge(Skin, Relief.Sunken) : square.Border(1, theme.Text))
-                    {
-                        if (on)
-                        {
-                            Icon(Marks.Check).Size(14).TextColor(theme.Text);
-                        }
-                    }
+                    CheckSquare(theme, on);
                 }
             }
         }
@@ -317,6 +373,9 @@ public sealed partial class SettingsApp(Shell shell) : SkinnedApp
             case 6:
                 Settings.WinTabOpensOverview = !Settings.WinTabOpensOverview;
                 break;
+            case 20:
+                Settings.WinROpensRun = !Settings.WinROpensRun;
+                break;
             case 7:
                 shell.SetStartsWithWindows(!shell.StartsWithWindows);
                 return;
@@ -333,6 +392,12 @@ public sealed partial class SettingsApp(Shell shell) : SkinnedApp
                 bool inColours = !shell.WallpaperInColours;
                 shell.SetWallpaper(own => own.InColours = inColours);
                 return;
+            case 12:
+                shell.SetPinsInDrawer(!Settings.PinsInDrawer);
+                return;
+            case 30:
+                Settings.StartPictureStrip = !Settings.StartPictureStrip;
+                break;
         }
 
         shell.Save();

@@ -9,14 +9,13 @@ namespace Meridian.Services;
 public sealed unsafe class Watch
 {
     private const uint WmTimer = 0x113, WmDisplayChange = 0x7E, WmQuit = 0x12, WmDestroy = 2;
-    private const uint KeyDown = 0x100, KeyUp = 0x101, SysKeyDown = 0x104;
-    private const uint WinLeft = 0x5B, WinRight = 0x5C, TabKey = 0x09;
     private static Watch? s_watch;
     private readonly Shell _shell;
     private readonly Tray _tray;
     private readonly Thread _thread;
     private uint _threadId;
-    private bool _winDown, _alone, _swallowedTab;
+    private uint _hook;
+    private readonly KeyRules _rules = new();
 
     public Watch(Shell shell)
     {
@@ -51,6 +50,9 @@ public sealed unsafe class Watch
         nint window = Win.CreateWindowEx(
             (uint)(Win.ExToolWindow | Win.ExTopMost), "Shell_TrayWnd", "", 0x80000000, 0, 0, 0, 0, 0, 0, module, 0);
         _tray.Start(window);
+        // Windows that flash for attention are only told to a shell hook.
+        _hook = Win.RegisterWindowMessage("SHELLHOOK");
+        RegisterShellHookWindow(window);
         SetTimer(window, 1, 1000, 0);
         nint keys = Win.SetWindowsHookEx(13, &Key, module, 0);
         nint[] events =
@@ -72,6 +74,7 @@ public sealed unsafe class Watch
             UnhookWinEvent(hook);
         }
 
+        DeregisterShellHookWindow(window);
         Win.DestroyWindow(window);
     }
 
@@ -83,6 +86,17 @@ public sealed unsafe class Watch
         Watch watch = s_watch!;
         try
         {
+            if (message == watch._hook && message != 0)
+            {
+                // HSHELL_FLASH
+                if (wParam == 0x8006)
+                {
+                    watch._shell.OnUi(() => watch._shell.Flashed(lParam));
+                }
+
+                return 0;
+            }
+
             switch (message)
             {
                 case Win.WmCopyData:
@@ -127,75 +141,33 @@ public sealed unsafe class Watch
 
     private bool Takes(uint message, uint key)
     {
-        bool down = message is KeyDown or SysKeyDown;
-        if (key is WinLeft or WinRight)
+        Settings settings = _shell.Settings;
+        var choices = new KeyChoices(
+            settings.WinKeyOpensLauncher, settings.WinTabOpensOverview, _shell.HasDesk, settings.WinROpensRun);
+        KeyVerdict verdict = _rules.Take(message, key, choices, static () => new KeysHeld(
+            (Win.GetAsyncKeyState(0x5B) | Win.GetAsyncKeyState(0x5C)) < 0,
+            Win.GetAsyncKeyState(0x11) < 0 || Win.GetAsyncKeyState(0x10) < 0 || Win.GetAsyncKeyState(0x12) < 0));
+        Action? act = verdict.Asks switch
         {
-            if (down)
-            {
-                if (!_winDown)
-                {
-                    (_winDown, _alone, _swallowedTab) = (true, true, false);
-                }
+            ShellKey.Launcher => _shell.ToggleLauncherHere,
+            ShellKey.Overview => _shell.ToggleOverviewHere,
+            ShellKey.Desktop => _shell.ShowDesktop,
+            ShellKey.Run => _shell.ToggleRunHere,
+            _ => null,
+        };
+        if (act != null)
+        {
+            _shell.OnUi(act);
+        }
 
-                return false;
-            }
-
-            bool opens = _winDown && _alone && _shell.Settings.WinKeyOpensLauncher;
-            bool masks = opens || _swallowedTab;
-            _winDown = false;
-            if (opens)
-            {
-                _shell.OnUi(_shell.ToggleLauncherHere);
-            }
-
-            if (!masks)
-            {
-                return false;
-            }
-
+        if (verdict.Masks)
+        {
             // Another key between its press and its release keeps Windows from opening Start.
             Win.Chord(0xE8);
             Win.Release((ushort)key);
-            return true;
         }
 
-        if (!_winDown)
-        {
-            return false;
-        }
-
-        // Its release was missed, as when the screen was locked with Win+L.
-        if ((Win.GetAsyncKeyState(0x5B) | Win.GetAsyncKeyState(0x5C)) >= 0)
-        {
-            _winDown = false;
-            return false;
-        }
-
-        _alone = false;
-        if (key == TabKey && _shell.Settings.WinTabOpensOverview)
-        {
-            if (down && !_swallowedTab)
-            {
-                _shell.OnUi(_shell.ToggleOverviewHere);
-            }
-
-            _swallowedTab = down || _swallowedTab;
-            return true;
-        }
-
-        // Windows would show its own desktop, over the one that is drawn here.
-        if (key == 'D' && _shell.HasDesk && Win.GetAsyncKeyState(0x11) >= 0 && Win.GetAsyncKeyState(0x10) >= 0 && Win.GetAsyncKeyState(0x12) >= 0)
-        {
-            if (down)
-            {
-                _shell.OnUi(_shell.ShowDesktop);
-            }
-
-            _swallowedTab = true;
-            return true;
-        }
-
-        return false;
+        return verdict.Takes;
     }
 
     [DllImport("user32")]
@@ -203,4 +175,10 @@ public sealed unsafe class Watch
 
     [DllImport("user32")]
     private static extern int UnhookWinEvent(nint hook);
+
+    [DllImport("user32")]
+    private static extern int RegisterShellHookWindow(nint hwnd);
+
+    [DllImport("user32")]
+    private static extern int DeregisterShellHookWindow(nint hwnd);
 }

@@ -1,10 +1,38 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Net.NetworkInformation;
 using System.Runtime.InteropServices;
+using System.Text;
 
 namespace Meridian.Services;
 
 public sealed record ProcessLoad(string Name, float Cpu, long Memory);
+
+/// <summary>One program at one moment: every process of the same file added up.</summary>
+public sealed record AppLoad(string Name, string? Path, int Processes, float Cpu, long Memory);
+
+/// <summary>What ran, taken once so that it can be read. Each order is its own top of all the programs.</summary>
+public sealed record Snapshot(DateTime Taken, float Cpu, long MemoryUsed, long MemoryTotal, int Apps, int Processes, AppLoad[] ByCpu, AppLoad[] ByMemory)
+{
+    public string AsText(bool byMemory)
+    {
+        AppLoad[] rows = byMemory ? ByMemory : ByCpu;
+        var text = new StringBuilder();
+        CultureInfo now = CultureInfo.CurrentCulture;
+        text.AppendLine(now, $"Meridian summary, taken at {Taken:HH:mm:ss}");
+        text.AppendLine(now, $"Processor {Cpu * 100:0}%, memory {MemoryUsed / 1073741824.0:0.0} of {MemoryTotal / 1073741824.0:0} GB, {Apps} apps in {Processes} processes");
+        text.AppendLine(now, $"Top {rows.Length} by {(byMemory ? "memory" : "processor")}");
+        int wide = rows.Length == 0 ? 0 : rows.Max(static row => row.Name.Length);
+        for (int i = 0; i < rows.Length; i++)
+        {
+            AppLoad row = rows[i];
+            string many = row.Processes > 1 ? row.Processes.ToString(now) : "";
+            text.AppendLine(now, $"{i + 1,2}. {row.Name.PadRight(wide)}  {many,4}  {row.Cpu * 100,5:0.0}%  {row.Memory / 1048576,7:N0} MB");
+        }
+
+        return text.ToString();
+    }
+}
 
 public sealed record DriveUse(string Name, long Used, long Total);
 
@@ -14,8 +42,8 @@ public sealed unsafe partial class Vitals
     public const int History = 60;
     private long _idle, _kernel, _user, _received, _sent;
     private long _at;
-    private readonly Dictionary<int, TimeSpan> _spent = [];
-    private long _spentAt;
+    // The live list's last reading. A snapshot keeps its own, so neither disturbs the other.
+    private Reading? _last;
 
     [StructLayout(LayoutKind.Sequential)]
     private struct MEMORYSTATUSEX
@@ -65,52 +93,25 @@ public sealed unsafe partial class Vitals
         return new Sample(cpu, (long)(memory.Total - memory.Available), (long)memory.Total, down, up);
     }
 
-    /// <summary>The processes using the most processor since the last call, the same program's added up.</summary>
+    /// <summary>The programs using the most processor since the last call.</summary>
     public List<ProcessLoad> ReadProcesses(int count)
     {
-        long now = Stopwatch.GetTimestamp();
-        double span = _spentAt == 0 ? 0 : Stopwatch.GetElapsedTime(_spentAt, now).TotalSeconds * Environment.ProcessorCount;
-        var loads = new Dictionary<string, (float Cpu, long Memory)>();
-        var spent = new Dictionary<int, TimeSpan>();
-        foreach (Process process in Process.GetProcesses())
-        {
-            using (process)
-            {
-                try
-                {
-                    if (process.Id is 0 or 4)
-                    {
-                        continue;
-                    }
-
-                    TimeSpan time = process.TotalProcessorTime;
-                    spent[process.Id] = time;
-                    float cpu = span > 0 && _spent.TryGetValue(process.Id, out TimeSpan before)
-                        ? (float)Math.Max(0, (time - before).TotalSeconds / span)
-                        : 0;
-                    loads.TryGetValue(process.ProcessName, out var sum);
-                    loads[process.ProcessName] = (sum.Cpu + cpu, sum.Memory + process.WorkingSet64);
-                }
-                catch (Exception error) when (error is System.ComponentModel.Win32Exception or InvalidOperationException)
-                {
-                    // Another account's, or gone since the list was made.
-                }
-            }
-        }
-
-        _spent.Clear();
-        foreach (var (id, time) in spent)
-        {
-            _spent[id] = time;
-        }
-
-        _spentAt = now;
-        return loads
-            .OrderByDescending(load => MathF.Round(load.Value.Cpu, 3)).ThenByDescending(load => load.Value.Memory)
-            .Take(count)
-            .Select(load => new ProcessLoad(load.Key, load.Value.Cpu, load.Value.Memory))
-            .ToList();
+        Reading now = ReadAll();
+        List<AppLoad> all = AddUp(_last, now);
+        _last = now;
+        return [.. ByProcessor(all).Take(count).Select(Named).Select(static app => new ProcessLoad(app.Name, app.Cpu, app.Memory))];
     }
+
+    private static (long Used, long Total) MemoryNow()
+    {
+        var memory = new MEMORYSTATUSEX { Length = (uint)sizeof(MEMORYSTATUSEX) };
+        GlobalMemoryStatusEx(ref memory);
+        return ((long)(memory.Total - memory.Available), (long)memory.Total);
+    }
+
+    // Rounded to what is shown, so that rows which read the same stand by memory.
+    private static IEnumerable<AppLoad> ByProcessor(List<AppLoad> all) =>
+        all.OrderByDescending(static app => MathF.Round(app.Cpu, 3)).ThenByDescending(static app => app.Memory);
 
     public static List<DriveUse> ReadDrives()
     {
